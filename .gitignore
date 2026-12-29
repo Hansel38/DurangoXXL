@@ -1,0 +1,39 @@
+# Machine-specific client connection settings and legacy patch binaries
+/game/offserver.txt
+/server/data/patches/
+
+# Build output and local tools
+**/bin/
+**/obj/
+.vs/
+.vscode/
+__pycache__/
+.venv/
+/graphify-out/
+
+# Player/world state and local access configuration
+**/AppData*/
+*.player
+*.world
+*.bak
+*.bak-*
+.env
+.env.*
+*.user
+*.suo
+/server/data/whitelist.txt
+/server/data/banlist.txt
+
+# Runtime logs
+*.log
+*.dmp
+
+# Local launcher state and preview builds
+/.launcher/
+/ProjectDoorango.exe
+/launcher/publish/
+/launcher/preview*.png
+
+# Superseded upstream updater (ProjectDoorango handles installation)
+/game/DurangoLauncher.exe
+/game/manifest-v*.json
