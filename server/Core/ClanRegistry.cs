@@ -133,6 +133,77 @@ public sealed class ClanRegistry
     {
         return !string.IsNullOrWhiteSpace(id) && Clans.Remove(id);
     }
+
+    /// <summary>
+    /// Rebuild the cached Member fields in player saves from this cluster-wide registry.
+    /// The registry is authoritative so a crash between a clan save and a player save
+    /// cannot leave a character advertising a clan that no longer contains it.
+    /// </summary>
+    public void Reconcile(IEnumerable<PlayerContext> playerContexts)
+    {
+        if (playerContexts == null) return;
+
+        var contexts = playerContexts
+            .Where(context => context != null && !string.IsNullOrEmpty(context.EntityId))
+            .GroupBy(context => context.EntityId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+
+        var memberships = new Dictionary<string, (ClanRecord Clan, int RoleId)>(StringComparer.Ordinal);
+        var applications = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ClanRecord clan in Clans.Values.OrderBy(item => item.Id, StringComparer.Ordinal))
+        {
+            foreach (KeyValuePair<string, int> member in clan.Members)
+            {
+                if (!memberships.TryAdd(member.Key, (clan, member.Value)))
+                {
+                    Console.WriteLine($"[clan] duplicate membership for {member.Key}; keeping the first registry entry");
+                }
+            }
+            foreach (string applicant in clan.Appliers)
+            {
+                if (!string.IsNullOrWhiteSpace(applicant) && !memberships.ContainsKey(applicant))
+                    applications.TryAdd(applicant, clan.Id);
+            }
+        }
+
+        foreach (KeyValuePair<string, PlayerContext> pair in contexts)
+        {
+            PlayerContext context = pair.Value;
+            AppearPlayer appear = context.AppearPlayer;
+            Member member = appear.Member;
+            string clanId = string.Empty;
+            string clanName = string.Empty;
+            string applyingClanId = string.Empty;
+            int roleId = -1;
+
+            if (memberships.TryGetValue(pair.Key, out var membership))
+            {
+                clanId = membership.Clan.Id;
+                clanName = membership.Clan.Name;
+                roleId = membership.RoleId;
+            }
+            else if (applications.TryGetValue(pair.Key, out string applicationId))
+            {
+                applyingClanId = applicationId;
+            }
+
+            bool changed = member.EntityId != pair.Key ||
+                           member.ClanId != clanId ||
+                           member.ClanName != clanName ||
+                           member.RoleId != roleId ||
+                           member.ApplyingClanId != applyingClanId;
+            if (!changed) continue;
+
+            member.EntityId = pair.Key;
+            member.ClanId = clanId;
+            member.ClanName = clanName;
+            member.RoleId = roleId;
+            member.ApplyingClanId = applyingClanId;
+            appear.Member = member;
+            context.AppearPlayer = appear;
+            context.Save();
+        }
+    }
 }
 
 /// <summary>Persistent representation of one clan, plus the exact client HTTP DTO projection.</summary>
