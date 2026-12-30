@@ -188,6 +188,7 @@ public sealed class ClanRecord
         if (Level <= 0) Level = 1;
     }
 
+    [JsonIgnore]
     public int MemberCount => Members?.Count ?? 0;
 
     public JObject ToClientJson()
