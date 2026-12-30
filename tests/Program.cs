@@ -29,6 +29,26 @@ var personalTemplates = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path
 Expect(personalTemplates.SequenceEqual(Enumerable.Range(1, 5).Select(i => "pe10gr_" + i)), "personal-island choices fit the estate picker and available terrains");
 TerrainLoader.TerrainDir = Path.Combine(Durango.Utils.Json.DataDir, "terrains");
 RegionCatalog.Load(Path.Combine(Durango.Utils.Json.DataDir, "assets"));
+
+// constants.json → skill contains both numeric limits and the textual
+// research_time_reduce formula. Loading the DTO must retain both kinds of value.
+var skillDataStoreType = typeof(Player).Assembly.GetType("Durango.Online.SkillDataStore", throwOnError: true)!;
+skillDataStoreType.GetMethod("EnsureLoaded", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, null);
+float categoryExpLimit = (float)skillDataStoreType
+    .GetProperty("CategoryExpLimit", BindingFlags.Static | BindingFlags.Public)!.GetValue(null)!;
+float researchReduceLimit = (float)skillDataStoreType
+    .GetProperty("ResearchReduceLimit", BindingFlags.Static | BindingFlags.Public)!.GetValue(null)!;
+Expect(categoryExpLimit == 3f && researchReduceLimit == 0.25f,
+    "skill constants load numeric limits when research_time_reduce is an expression");
+object skillConstants = skillDataStoreType
+    .GetProperty("Constants", BindingFlags.Static | BindingFlags.Public)!.GetValue(null)!;
+object skillBlock = skillConstants.GetType()
+    .GetField("Skill", BindingFlags.Instance | BindingFlags.Public)!.GetValue(skillConstants)!;
+string researchFormula = (string)skillBlock.GetType()
+    .GetField("ResearchTimeReduce", BindingFlags.Instance | BindingFlags.Public)!.GetValue(skillBlock)!;
+Expect(researchFormula == "exp * (level / 10.)",
+    "skill research-time formula is preserved as source text");
+
 var newCharacter = new PlayerContext();
 newCharacter.Initialize(null);
 Expect(newCharacter.PlayerInfo.PlayerLevel == 1 && newCharacter.AppearPlayer.Level == 1,

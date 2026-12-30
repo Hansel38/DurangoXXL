@@ -285,7 +285,21 @@ internal class SkillConstantsJson
 
     [JsonProperty("skill_points")] public Dictionary<string, int> SkillPoints;
 
-    [JsonProperty("skill")] public Dictionary<string, float> Skill;
+    [JsonProperty("skill")] public SkillConstantsSkillJson Skill;
+}
+
+/// <summary>
+/// Values consumed from constants.json → skill. The research-time formula is source text,
+/// not a number; keep it as a string while reading the numeric limits independently.
+/// </summary>
+internal class SkillConstantsSkillJson
+{
+    [JsonProperty("exp_increase_limit")] public float? ExpIncreaseLimit;
+
+    [JsonProperty("research_reduce_time_limit")] public float? ResearchReduceTimeLimit;
+
+    /// <summary>Equivalent server calculation is applied in ReduceResearchTime().</summary>
+    [JsonProperty("research_time_reduce")] public string ResearchTimeReduce;
 }
 
 #pragma warning restore CS0649
@@ -417,11 +431,8 @@ internal static class SkillDataStore
         {
             InitialSkillPoints = sp;
         }
-        if (Constants.Skill != null)
-        {
-            if (Constants.Skill.TryGetValue("exp_increase_limit", out float lim)) CategoryExpLimit = lim;
-            if (Constants.Skill.TryGetValue("research_reduce_time_limit", out float rl)) ResearchReduceLimit = rl;
-        }
+        if (Constants.Skill?.ExpIncreaseLimit is float lim) CategoryExpLimit = lim;
+        if (Constants.Skill?.ResearchReduceTimeLimit is float rl) ResearchReduceLimit = rl;
 
         foreach (var (cat, bundles) in Skills)
         {
