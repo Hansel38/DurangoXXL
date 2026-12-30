@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     readonly LauncherService service;
     readonly LauncherAuthSessionStore authSessions;
     LauncherAccountSession? activeSession;
+    string? activeAccountId;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(8) };
     Preferences prefs;
     RepositorySnapshot? release;
@@ -83,7 +84,7 @@ public partial class MainWindow : Window
     void UpdateControls()
     {
         bool signedIn = activeSession != null;
-        AccountStatusText.Text = signedIn ? activeSession!.AccountId : "Signed out";
+        AccountStatusText.Text = signedIn ? (activeAccountId ?? "Signed in") : "Signed out";
         RegisterButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         LoginButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         LogoutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
@@ -221,16 +222,17 @@ public partial class MainWindow : Window
                 // An existing offserver.txt identity is adopted on first registration,
                 // preserving characters created before central accounts were introduced.
                 string legacyKey = service.ReadAccountKey();
-                LauncherAccountSession session = await service.RegisterAccountAsync(
+                LauncherAuthResult auth = await service.RegisterAccountAsync(
                     gateway, credentials.AccountId, credentials.Email, credentials.Password, legacyKey, token);
-                service.SaveAccountKey(session.GameAccountKey);
+                service.SaveAccountKey(auth.Session.GameAccountKey);
                 service.SavePreferences(new Preferences(gateway, false));
-                authSessions.Save(session);
-                activeSession = session;
+                authSessions.Save(auth.Session);
+                activeSession = auth.Session;
+                activeAccountId = auth.Identity.AccountId;
                 prefs = new Preferences(gateway, false);
                 ServerAddressInput.Text = gateway;
                 OperationText.Text = "Account registered.";
-                Log("Registered server account: " + session.AccountId);
+                Log("Registered server account: " + activeAccountId);
             });
         }
         finally
@@ -254,16 +256,17 @@ public partial class MainWindow : Window
                 if (!await service.IsOnlineAsync(gateway, token))
                     throw new InvalidOperationException("Connect to an available server before logging in.");
 
-                LauncherAccountSession session = await service.LoginAccountAsync(
+                LauncherAuthResult auth = await service.LoginAccountAsync(
                     gateway, credentials.AccountIdOrEmail, credentials.Password, token);
-                service.SaveAccountKey(session.GameAccountKey);
+                service.SaveAccountKey(auth.Session.GameAccountKey);
                 service.SavePreferences(new Preferences(gateway, false));
-                authSessions.Save(session);
-                activeSession = session;
+                authSessions.Save(auth.Session);
+                activeSession = auth.Session;
+                activeAccountId = auth.Identity.AccountId;
                 prefs = new Preferences(gateway, false);
                 ServerAddressInput.Text = gateway;
                 OperationText.Text = "Signed in.";
-                Log("Signed in to server account: " + session.AccountId);
+                Log("Signed in to server account: " + activeAccountId);
             });
         }
         finally
@@ -282,6 +285,7 @@ public partial class MainWindow : Window
             service.SaveAccountKey(string.Empty);
             authSessions.Clear();
             activeSession = null;
+            activeAccountId = null;
             UpdateControls();
             OperationText.Text = "Signed out.";
             ReadyDescription.Text = "Log in with another account to continue.";
@@ -300,13 +304,18 @@ public partial class MainWindow : Window
                 authSessions.Clear();
                 if (!service.GameRunning) service.SaveAccountKey(string.Empty);
                 activeSession = null;
+                activeAccountId = null;
                 OperationText.Text = "Your session expired. Please log in again.";
                 UpdateControls();
                 return;
             }
 
-            activeSession = activeSession with { AccountId = identity.AccountId, Email = identity.Email };
-            if (!service.GameRunning &&
+            activeAccountId = identity.AccountId;
+            bool sameServer = string.Equals(
+                LauncherService.NormalizeGateway(activeSession.Gateway),
+                LauncherService.NormalizeGateway(prefs.Gateway),
+                StringComparison.OrdinalIgnoreCase);
+            if (sameServer && !service.GameRunning &&
                 !string.Equals(service.ReadAccountKey(), activeSession.GameAccountKey, StringComparison.Ordinal))
                 service.SaveAccountKey(activeSession.GameAccountKey);
             authSessions.Save(activeSession);
