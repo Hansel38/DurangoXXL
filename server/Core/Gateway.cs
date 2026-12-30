@@ -36,6 +36,8 @@ public class Gateway
     private readonly Host _host;
 
     private AccountAuthStore _authStore;
+    private readonly object _authRateLock = new object();
+    private readonly Dictionary<string, Queue<long>> _authRequestTimes = new Dictionary<string, Queue<long>>(StringComparer.OrdinalIgnoreCase);
 
     public int Port { get; private set; }
 
@@ -110,6 +112,8 @@ public class Gateway
         // Password hashing runs on WebServer worker threads, not on the 120 TPS game loop.
         _webServer.PostRoute["/auth/register"] = (HttpListenerRequest request, Dictionary<string, string> fields) =>
         {
+            if (!AllowAuthAttempt(request))
+                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
             if (!IsAuthTransportAllowed(request))
                 return AuthError((HttpStatusCode)426, "https_required",
                     "Account registration requires HTTPS except on the local server machine.");
@@ -137,6 +141,8 @@ public class Gateway
 
         _webServer.PostRoute["/auth/login"] = (HttpListenerRequest request, Dictionary<string, string> fields) =>
         {
+            if (!AllowAuthAttempt(request))
+                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
             if (!IsAuthTransportAllowed(request))
                 return AuthError((HttpStatusCode)426, "https_required",
                     "Account login requires HTTPS except on the local server machine.");
@@ -941,6 +947,44 @@ public class Gateway
     }
 
     /// <summary>หา context จาก Authorization header (session token — client ใส่ทุก request แบบ auth)</summary>
+    private bool AllowAuthAttempt(HttpListenerRequest request)
+    {
+        string clientIp = request?.RemoteEndPoint?.Address?.ToString() ?? "unknown";
+        IPAddress remote = request?.RemoteEndPoint?.Address;
+        if (remote != null && IPAddress.IsLoopback(remote))
+        {
+            string forwarded = request.Headers["X-Forwarded-For"];
+            string first = forwarded?.Split(',')[0].Trim();
+            if (IPAddress.TryParse(first, out IPAddress forwardedIp))
+                clientIp = forwardedIp.ToString();
+        }
+
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        lock (_authRateLock)
+        {
+            if (!_authRequestTimes.TryGetValue(clientIp, out Queue<long> attempts))
+            {
+                attempts = new Queue<long>();
+                _authRequestTimes[clientIp] = attempts;
+            }
+
+            while (attempts.Count > 0 && attempts.Peek() <= now - 60)
+                attempts.Dequeue();
+            if (attempts.Count >= 10)
+                return false;
+
+            attempts.Enqueue(now);
+            if (_authRequestTimes.Count > 2048)
+            {
+                foreach (string staleIp in _authRequestTimes
+                    .Where(entry => entry.Value.Count == 0 || entry.Value.Peek() <= now - 60)
+                    .Select(entry => entry.Key).ToArray())
+                    _authRequestTimes.Remove(staleIp);
+            }
+            return true;
+        }
+    }
+
     private static string ReadPostValue(Dictionary<string, string> fields, string name) =>
         fields != null && fields.TryGetValue(name, out string value) ? value : null;
 
