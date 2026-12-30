@@ -204,6 +204,25 @@ try
     receiving.Recv(delegate(GetClanNotificationEnabled msg, PacketHeader header) { });
     sending.StartReceive();
 
+    // Capture any unexpected packet on either endpoint while exercising the
+    // Radiotower clan notification handlers. The regular Connection log reports
+    // only the type code; raw bytes and direction let us identify the source.
+    string unhandledPacketSide = null;
+    PacketHeader unhandledPacketHeader = default;
+    byte[] unhandledPacketPayload = Array.Empty<byte>();
+    sending.OnUnhandled = (header, payload) =>
+    {
+        unhandledPacketSide ??= "server";
+        unhandledPacketHeader = header;
+        unhandledPacketPayload = payload?.ToArray() ?? Array.Empty<byte>();
+    };
+    receiving.OnUnhandled = (header, payload) =>
+    {
+        unhandledPacketSide ??= "client";
+        unhandledPacketHeader = header;
+        unhandledPacketPayload = payload?.ToArray() ?? Array.Empty<byte>();
+    };
+
     var clanNotificationSettings = new Dictionary<Shared.Chat.ChannelType, bool>
     {
         [Shared.Chat.ChannelType.Region] = true,
@@ -244,6 +263,17 @@ try
            restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.Clan] &&
            !restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.ClanWar],
         "clan notification settings restore on reconnect with a non-null response map");
+
+    if (unhandledPacketSide != null)
+    {
+        Console.WriteLine($"CLAN PACKET DIAG side={unhandledPacketSide} type={unhandledPacketHeader.TypeCode} " +
+                          $"seq={unhandledPacketHeader.Seq} reply={unhandledPacketHeader.ReplyOf} " +
+                          $"payload={Convert.ToHexString(unhandledPacketPayload)}");
+    }
+    else
+    {
+        Console.WriteLine("PASS clan notification exchange has no unhandled packets");
+    }
 
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
