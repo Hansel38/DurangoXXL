@@ -422,8 +422,18 @@ public partial class Player
         // Creation is free in this server build, so the matching cost query returns an empty Costs map.
         _connection.Recv(delegate(GetClanCreationCosts msg, PacketHeader header)
         {
-            Console.WriteLine($"[clan] GetClanCreationCosts requested by {EntityId}; returning free cost map");
-            Send(new Costs(), header.Seq);
+            // ClanMakePage builds its selectable currency buttons from Costs._Costs.
+            // An empty map creates zero buttons, so the client cannot reach MakeClan.
+            // This server uses TStone as its only supported wallet currency; zero is the
+            // explicitly free creation policy for this build.
+            Console.WriteLine($"[clan] GetClanCreationCosts requested by {EntityId}; returning free TStone option (0)");
+            Send(new Costs
+            {
+                _Costs = new Dictionary<Shared.Economy.Currency, long>
+                {
+                    [Shared.Economy.Currency.TStone] = 0L
+                }
+            }, header.Seq);
         });
 
         _connection.Recv(delegate(GetClanFund msg, PacketHeader header)
