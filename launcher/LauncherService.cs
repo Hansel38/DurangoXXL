@@ -152,12 +152,13 @@ public sealed class LauncherService : IDisposable
     }
 
     public async Task<LauncherAuthResult> LoginAccountAsync(
-        string gateway, string accountIdOrEmail, string password, CancellationToken token)
+        string gateway, string accountId, string email, string password, CancellationToken token)
     {
         EnsureSecureAccountGateway(gateway);
         var fields = new Dictionary<string, string>
         {
-            ["account_id"] = accountIdOrEmail,
+            ["account_id"] = accountId,
+            ["email"] = email,
             ["password"] = password
         };
         var result = await SendAuthRequestAsync(
