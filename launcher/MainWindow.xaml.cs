@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,7 +12,6 @@ public partial class MainWindow : Window
     readonly LauncherService service;
     readonly AccountProfileStore accounts;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(8) };
-    readonly object logLock = new();
     Preferences prefs;
     RepositorySnapshot? release;
     CancellationTokenSource? operation;
@@ -27,62 +25,80 @@ public partial class MainWindow : Window
         this.preview = preview;
         service = new LauncherService(root, Log);
         accounts = new AccountProfileStore();
-        accounts.InitializeFromConfig(service.ReadAccountKey());
+
+        string configuredAccountKey = service.ReadAccountKey();
+        accounts.InitializeFromConfig(configuredAccountKey);
+        AccountProfile? activeAccount = accounts.ActiveProfile;
+        if (!preview && activeAccount != null &&
+            !string.Equals(configuredAccountKey, activeAccount.AccountKey, StringComparison.Ordinal) &&
+            !service.GameRunning)
+        {
+            service.SaveAccountKey(activeAccount.AccountKey);
+            Log("Applied the selected account identity to the client configuration.");
+        }
+
         prefs = service.LoadPreferences();
-        RemoteGatewayInput.Text = prefs.Gateway;
-        RootLabel.Text = "Installation folder: " + service.Root;
-        RefreshAccountProfiles();
-        ShowPage("Home");
+        ServerAddressInput.Text = prefs.Gateway;
         UpdateControls();
-        Log("ProjectDoorango launcher ready. No downloads begin automatically.");
-        if (preview) { StatusBadge.Text = "●  READY TO START"; return; }
+        SetServerStatus(false, "Checking server…");
+        Log("Durango launcher ready.");
+
+        if (preview)
+        {
+            SetServerStatus(true, "Ready to play");
+            return;
+        }
+
         timer.Tick += async (_, _) => await RefreshStatus();
-        Loaded += async (_, _) => { await RefreshStatus(); timer.Start(); };
+        Loaded += async (_, _) =>
+        {
+            await RefreshStatus();
+            timer.Start();
+        };
         Closing += OnClosing;
     }
 
-    void Log(string text)
+    void Log(string message)
     {
-        string line = $"[{DateTime.Now:HH:mm:ss}] {text}";
-        if (service != null)
-            lock (logLock)
-                try { File.AppendAllText(Path.Combine(service.State, "launcher.log"), line + Environment.NewLine); }
-                catch (IOException) { }
+        string line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        try
+        {
+            lock (service)
+                File.AppendAllText(Path.Combine(service.State, "launcher.log"), line + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
         Dispatcher.BeginInvoke(() =>
         {
-            if (LogBox.Text.Length > 60000) LogBox.Text = LogBox.Text[^40000..];
-            LogBox.AppendText(line + Environment.NewLine);
-            LogBox.ScrollToEnd();
+            OperationText.Text = message;
+            ReadyDescription.Text = accounts.ActiveProfile == null
+                ? "Register or log in to continue."
+                : "Your account is ready. Connect to a server and press Play.";
         });
     }
 
     void UpdateControls()
     {
-        ClientStatus.Text = service.GameInstalled ? "Ready to play" : "Download needed";
-        string installed = service.InstalledVersion();
-        ClientVersion.Text = installed.Length == 40 ? "ProjectDoorango · " + installed[..7] : installed;
-        PlayButton.Content = service.GameInstalled ? "Play Durango  →" : "Install game  ↓";
-        PlayDescription.Text = service.GameInstalled
-            ? "Start your own server, or enter another server’s IP below. Then press Play."
-            : "Install and verify the game files first. Then choose where you want to play.";
-        GatewaySummary.Text = prefs.Gateway;
-        ServerStatus.Text = service.OwnsServer ? "Running" : service.ServerInstalled ? "Ready to start" : "Not installed";
-        ServerHint.Text = service.OwnsServer ? "Started by this launcher" : "Your own world, on this PC";
-        PlayButton.IsEnabled = !busy && (!service.GameInstalled || accounts.ActiveProfile != null);
-        StartButton.IsEnabled = !busy && !service.OwnsServer && service.GameInstalled && !service.GameRunning;
-        StopButton.IsEnabled = !busy && service.OwnsServer;
-        RemoteGatewayInput.IsEnabled = !busy && !service.OwnsServer && !service.GameRunning;
-        UseServerButton.IsEnabled = RemoteGatewayInput.IsEnabled;
-        CheckButton.IsEnabled = !busy;
-        InstallClientButton.IsEnabled = !busy && release != null;
-        InstallServerButton.IsEnabled = !busy && !Directory.Exists(service.Server);
-        InstallServerButton.Content = Directory.Exists(service.Server) ? "Server folder already present" : "Download server files";
-        bool accountEditable = !busy && !service.GameRunning;
-        AccountProfilePicker.IsEnabled = accountEditable;
-        AccountProfileNameInput.IsEnabled = accountEditable;
-        CreateAccountProfileButton.IsEnabled = accountEditable;
-        ActivateAccountProfileButton.IsEnabled = accountEditable && AccountProfilePicker.SelectedItem is AccountProfile;
-        LogoutAccountProfileButton.IsEnabled = accountEditable && accounts.ActiveProfile != null;
+        AccountProfile? active = accounts.ActiveProfile;
+        AccountStatusText.Text = active == null ? "Signed out" : active.Name;
+        ClientVersion.Text = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.5";
+
+        PlayButton.Content = service.GameInstalled ? "▶   Play" : "↓   Install game";
+        PlayButton.IsEnabled = !busy && (!service.GameInstalled || active != null);
+        RegisterButton.IsEnabled = !busy && !service.GameRunning;
+        LoginButton.IsEnabled = !busy && !service.GameRunning && accounts.Profiles.Count > 0;
+        LogoutButton.IsEnabled = !busy && !service.GameRunning && active != null;
+        ConnectButton.IsEnabled = !busy && !service.GameRunning;
+        ServerAddressInput.IsEnabled = !busy && !service.GameRunning;
+    }
+
+    void SetServerStatus(bool online, string message)
+    {
+        ServerStatusText.Text = message;
+        ServerStatusDot.Fill = online
+            ? new SolidColorBrush(Color.FromRgb(48, 151, 107))
+            : new SolidColorBrush(Color.FromRgb(190, 133, 87));
     }
 
     async Task RefreshStatus()
@@ -93,19 +109,18 @@ public partial class MainWindow : Window
         {
             bool online = await service.IsOnlineAsync(prefs.Gateway);
             if (closing) return;
-            StatusBadge.Text = online ? "●  SERVER ONLINE" : LauncherService.CanStartLocal(prefs.Gateway) ? "●  START YOUR SERVER" : "●  SERVER OFFLINE";
-            StatusBadge.Foreground = (Brush)new BrushConverter().ConvertFromString(online ? "#F0BE76" : "#E1BF84")!;
+            string message = online
+                ? "Connected · " + prefs.Gateway
+                : LauncherService.CanStartLocal(prefs.Gateway)
+                    ? "Local server stopped · Play will start it"
+                    : "Server offline · check the address";
+            SetServerStatus(online, message);
             UpdateControls();
-            if (online && !service.OwnsServer)
-            {
-                bool local = LauncherService.ParseGateway(prefs.Gateway).IsLoopback;
-                ServerStatus.Text = local ? "Already online" : "Remote connection";
-                ServerHint.Text = local ? "Managed outside this launcher" : "Local server is optional";
-                if (local) StartButton.IsEnabled = false;
-            }
         }
         catch (Exception e) when (e is InvalidOperationException or UriFormatException)
-        { StatusBadge.Text = "●  CHECK CONNECTION SETTINGS"; }
+        {
+            SetServerStatus(false, "Invalid server address");
+        }
         finally { refreshing = false; }
     }
 
@@ -113,8 +128,10 @@ public partial class MainWindow : Window
     {
         if (busy) return;
         busy = true;
-        operation = new CancellationTokenSource();
+        var currentOperation = new CancellationTokenSource();
+        operation = currentOperation;
         OperationText.Text = message;
+        ReadyDescription.Text = "Please wait while the launcher completes this action.";
         Progress.Visibility = Visibility.Visible;
         Progress.IsIndeterminate = true;
         CancelButton.Visibility = cancellable ? Visibility.Visible : Visibility.Collapsed;
@@ -124,21 +141,28 @@ public partial class MainWindow : Window
 
         async Task Execute()
         {
-            try { await action(operation.Token); OperationText.Text = "Done. Ready when you are."; }
+            try
+            {
+                await action(currentOperation.Token);
+                if (!closing) OperationText.Text = "Ready.";
+            }
             catch (OperationCanceledException)
             {
-                OperationText.Text = operation.IsCancellationRequested ? "Cancelled. Your installation is safe." : "Connection timed out. Please try again.";
-                Log(OperationText.Text);
+                OperationText.Text = currentOperation.IsCancellationRequested
+                    ? "Operation cancelled."
+                    : "The connection timed out. Please try again.";
             }
             catch (Exception e)
             {
                 OperationText.Text = e.Message;
                 Log("ERROR: " + e.Message);
+                if (!closing) MessageBox.Show(this, e.Message, "Durango", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
                 busy = false;
-                operation.Dispose(); operation = null;
+                currentOperation.Dispose();
+                if (ReferenceEquals(operation, currentOperation)) operation = null;
                 Progress.Visibility = Visibility.Collapsed;
                 CancelButton.Visibility = Visibility.Collapsed;
                 UpdateControls();
@@ -154,170 +178,217 @@ public partial class MainWindow : Window
         Progress.Value = Math.Max(0, p.Percent);
     });
 
-    void RefreshAccountProfiles()
+    async void ConnectToServer(object sender, RoutedEventArgs e)
     {
-        AccountProfilePicker.ItemsSource = null;
-        AccountProfilePicker.ItemsSource = accounts.Profiles;
-        AccountProfile? active = accounts.ActiveProfile;
-        AccountProfilePicker.SelectedValue = active?.Id;
-        ActiveAccountLabel.Text = active == null
-            ? "Signed out · choose a profile before playing"
-            : "Active account: " + active.Name;
+        await Run("Connecting to server…", async token =>
+        {
+            string gateway = LauncherService.NormalizeGateway(ServerAddressInput.Text);
+            if (!await service.IsOnlineAsync(gateway, token))
+                throw new InvalidOperationException("The server did not respond. Check the address and make sure the server is running.");
+
+            prefs = new Preferences(gateway, false);
+            service.SavePreferences(prefs);
+            ServerAddressInput.Text = gateway;
+            SetServerStatus(true, "Connected · " + gateway);
+            OperationText.Text = "Server connection saved.";
+            Log("Connected to gateway " + gateway);
+        });
     }
 
-    void AccountProfileSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateControls();
-
-    void CreateAccountProfile(object sender, RoutedEventArgs e)
+    void RegisterAccount(object sender, RoutedEventArgs e)
     {
+        if (service.GameRunning) return;
+        string? name = ShowTextDialog(
+            "Register",
+            "Create a local Durango account",
+            "Account name");
+        if (string.IsNullOrWhiteSpace(name)) return;
+
         try
         {
-            if (service.GameRunning) throw new InvalidOperationException("Close Durango before creating or changing an account profile.");
-            AccountProfile profile = accounts.Create(AccountProfileNameInput.Text);
-            AccountProfileNameInput.Clear();
-            RefreshAccountProfiles();
-            AccountProfilePicker.SelectedValue = profile.Id;
-            OperationText.Text = $"Profile '{profile.Name}' created. Choose Login / switch to activate it.";
-            Log("Created a new local account identity profile: " + profile.Name);
-            UpdateControls();
+            AccountProfile profile = accounts.Create(name);
+            ActivateProfile(profile);
+            OperationText.Text = "Account registered and ready.";
         }
         catch (Exception error)
         {
-            OperationText.Text = error.Message;
-            Log("Account profile creation failed: " + error.Message);
+            MessageBox.Show(this, error.Message, "Register", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-    void ActivateAccountProfile(object sender, RoutedEventArgs e)
+    void LoginAccount(object sender, RoutedEventArgs e)
     {
+        if (service.GameRunning) return;
+        IReadOnlyList<AccountProfile> profiles = accounts.Profiles;
+        if (profiles.Count == 0)
+        {
+            MessageBox.Show(this, "Register an account first.", "Login", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        AccountProfile? selected = ShowProfileDialog(profiles, accounts.ActiveProfile);
+        if (selected == null) return;
         try
         {
-            if (AccountProfilePicker.SelectedItem is not AccountProfile profile)
-                throw new InvalidOperationException("Choose an account profile first.");
-            service.SaveAccountKey(profile.AccountKey);
-            accounts.Activate(profile.Id);
-            RefreshAccountProfiles();
-            OperationText.Text = $"Account '{profile.Name}' is active. Launch Durango to use it.";
-            Log("Activated local account profile: " + profile.Name);
-            UpdateControls();
+            ActivateProfile(selected);
+            OperationText.Text = "Logged in.";
         }
         catch (Exception error)
         {
-            OperationText.Text = error.Message;
-            Log("Account profile activation failed: " + error.Message);
+            MessageBox.Show(this, error.Message, "Login", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-    void LogoutAccountProfile(object sender, RoutedEventArgs e)
+    void ActivateProfile(AccountProfile profile)
     {
+        if (service.GameRunning)
+            throw new InvalidOperationException("Close Durango before changing accounts.");
+
+        service.SaveAccountKey(profile.AccountKey);
+        accounts.Activate(profile.Id);
+        UpdateControls();
+        Log("Account selected: " + profile.Name);
+    }
+
+    void LogoutAccount(object sender, RoutedEventArgs e)
+    {
+        if (service.GameRunning) return;
         try
         {
             service.SaveAccountKey(string.Empty);
             accounts.Logout();
-            RefreshAccountProfiles();
-            OperationText.Text = "Signed out. Your saved server characters and account profiles were not deleted.";
-            Log("Signed out of the active local account profile.");
             UpdateControls();
+            OperationText.Text = "Logged out.";
+            ReadyDescription.Text = "Register or log in to continue.";
+            Log("Logged out. Server characters and saves are unchanged.");
         }
         catch (Exception error)
         {
-            OperationText.Text = error.Message;
-            Log("Account logout failed: " + error.Message);
+            MessageBox.Show(this, error.Message, "Logout", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-    void Navigate(object sender, RoutedEventArgs e) => ShowPage((string)((Button)sender).Tag);
-    internal void ShowPage(string name)
+    string? ShowTextDialog(string title, string heading, string placeholder)
     {
-        var pages = new[] { ("Home", HomePage, HomeNav), ("Downloads", DownloadsPage, DownloadsNav),
-            ("Settings", SettingsPage, SettingsNav), ("Activity", (FrameworkElement)ActivityPage, ActivityNav) };
-        foreach (var (key, page, button) in pages)
+        var dialog = new Window
         {
-            page.Visibility = key == name ? Visibility.Visible : Visibility.Collapsed;
-            button.Background = key == name ? new SolidColorBrush(Color.FromRgb(47, 43, 36)) : Brushes.Transparent;
-            button.Foreground = key == name ? new SolidColorBrush(Color.FromRgb(240, 190, 118)) : Brushes.LightGray;
-        }
-        PageTitle.Text = name switch { "Home" => "Welcome to Doorango", "Downloads" => "Downloads & updates", "Settings" => "Settings", _ => "Troubleshooting" };
+            Title = title,
+            Owner = this,
+            Width = 390,
+            Height = 218,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(249, 250, 255)),
+            Foreground = new SolidColorBrush(Color.FromRgb(25, 26, 58))
+        };
+        var input = new TextBox { Margin = new Thickness(0, 14, 0, 16), Height = 42 };
+        input.ToolTip = placeholder;
+        var confirm = new Button { Content = "Register", MinWidth = 100, IsDefault = true };
+        var cancel = new Button { Content = "Cancel", MinWidth = 88, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
+        string? value = null;
+        confirm.Click += (_, _) =>
+        {
+            value = input.Text.Trim();
+            if (value.Length == 0)
+            {
+                MessageBox.Show(dialog, "Enter an account name.", title, MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            dialog.DialogResult = true;
+        };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        actions.Children.Add(confirm);
+        actions.Children.Add(cancel);
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        panel.Children.Add(new TextBlock { Text = heading, FontSize = 19, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(input);
+        panel.Children.Add(actions);
+        dialog.Content = panel;
+        return dialog.ShowDialog() == true ? value : null;
+    }
+
+    AccountProfile? ShowProfileDialog(IReadOnlyList<AccountProfile> profiles, AccountProfile? active)
+    {
+        var dialog = new Window
+        {
+            Title = "Login",
+            Owner = this,
+            Width = 390,
+            Height = 218,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.FromRgb(249, 250, 255)),
+            Foreground = new SolidColorBrush(Color.FromRgb(25, 26, 58))
+        };
+        var picker = new ComboBox
+        {
+            ItemsSource = profiles.OrderBy(p => p.Name).ToList(),
+            DisplayMemberPath = "Name",
+            SelectedItem = active ?? profiles[0],
+            Height = 42,
+            Margin = new Thickness(0, 14, 0, 16),
+            Padding = new Thickness(8)
+        };
+        var confirm = new Button { Content = "Login", MinWidth = 100, IsDefault = true };
+        var cancel = new Button { Content = "Cancel", MinWidth = 88, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
+        confirm.Click += (_, _) => dialog.DialogResult = picker.SelectedItem != null;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        actions.Children.Add(confirm);
+        actions.Children.Add(cancel);
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        panel.Children.Add(new TextBlock { Text = "Choose an account", FontSize = 19, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(picker);
+        panel.Children.Add(actions);
+        dialog.Content = panel;
+        return dialog.ShowDialog() == true ? picker.SelectedItem as AccountProfile : null;
     }
 
     async void Play(object sender, RoutedEventArgs e)
     {
-        await Run("Preparing your expedition…", async token =>
+        await Run("Preparing Durango…", async token =>
         {
             if (!service.GameInstalled)
             {
                 release = await service.LatestSnapshotAsync(token);
                 await service.InstallClientAsync(release, prefs, Transfer(), token);
+                OperationText.Text = "Game installed. Press Play again when ready.";
                 return;
             }
-            if (accounts.ActiveProfile == null)
-                throw new InvalidOperationException("Log in to an account profile before launching Durango.");
-            service.SavePreferences(prefs with { AutoStart = false });
-            if (!await service.IsOnlineAsync(prefs.Gateway, token))
+
+            AccountProfile? active = accounts.ActiveProfile;
+            if (active == null)
+                throw new InvalidOperationException("Register or log in before playing.");
+
+            string gateway = LauncherService.NormalizeGateway(ServerAddressInput.Text);
+            if (!await service.IsOnlineAsync(gateway, token))
             {
-                throw new InvalidOperationException("Server unavailable. Click Start server to host your world, or enter an online server’s IP and choose Use server.");
+                if (!LauncherService.CanStartLocal(gateway))
+                    throw new InvalidOperationException("The selected server is offline. Connect to an available server first.");
+
+                if (!service.ServerInstalled)
+                    await service.InstallServerAsync(Transfer(), token, release);
+
+                await service.StartServerAsync(gateway, token);
             }
+
+            prefs = new Preferences(gateway, false);
+            service.SavePreferences(prefs);
+            ServerAddressInput.Text = gateway;
             token.ThrowIfCancellationRequested();
             service.LaunchGame();
+            OperationText.Text = "Durango launched.";
+            Log("Game launched using the selected server and account.");
         });
     }
 
-    async void StartServer(object sender, RoutedEventArgs e) => await Run("Starting your local world…", async token =>
+    void Cancel(object sender, RoutedEventArgs e)
     {
-        if (service.GameRunning) throw new InvalidOperationException("Close the game before switching servers.");
-        if (!service.ServerInstalled) await service.InstallServerAsync(Transfer(), token, release);
-        string gateway = LauncherService.CanStartLocal(prefs.Gateway) ? prefs.Gateway : "http://127.0.0.1:8190";
-        await service.StartServerAsync(gateway, token);
-        prefs = new(gateway, false);
-        service.SavePreferences(prefs);
-        RemoteGatewayInput.Text = gateway;
-    });
-
-    async void UseServer(object sender, RoutedEventArgs e) => await Run("Selecting server…", _ =>
-    {
-        if (service.OwnsServer || service.GameRunning) throw new InvalidOperationException("Close the game and stop your local server before switching servers.");
-        var updated = new Preferences(LauncherService.NormalizeGateway(RemoteGatewayInput.Text), false);
-        service.SavePreferences(updated);
-        prefs = updated;
-        RemoteGatewayInput.Text = prefs.Gateway;
-        return Task.CompletedTask;
-    });
-    async void StopServer(object sender, RoutedEventArgs e) => await Run("Saving and stopping server…", _ => service.StopServerAsync(), false);
-    async void RefreshClick(object sender, RoutedEventArgs e) => await RefreshStatus();
-    async void CheckRelease(object sender, RoutedEventArgs e) => await CheckLatest();
-    Task CheckLatest() => Run("Checking ProjectDoorango on GitHub…", async token =>
-    {
-        release = await service.LatestSnapshotAsync(token);
-        string status = service.InstalledVersion() == release.Commit ? "Up to date. " : "";
-        ReleaseInfo.Text = $"{status}Revision {release.Revision}  ·  {release.ClientSize / 1073741824d:F2} GiB installed  ·  {LauncherService.Repository}";
-        InstallClientButton.Content = service.GameInstalled ? $"Install / repair {release.Revision}" : $"Install {release.Revision}";
-        Log("Latest ProjectDoorango revision: " + release.Commit + " (per-file Git verification).");
-    });
-
-    async void InstallClient(object sender, RoutedEventArgs e)
-    {
-        if (release == null) return;
-        if (service.GameInstalled && MessageBox.Show(this,
-            $"Install the client from ProjectDoorango revision {release.Revision} ({release.ClientSize / 1073741824d:F2} GiB installed)? The repository archive will be downloaded if it is not cached. Your current installation will be backed up and account settings preserved.",
-            "Install / repair client", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
-        await Run("Preparing client download…", token => service.InstallClientAsync(release, prefs, Transfer(), token));
+        operation?.Cancel();
+        OperationText.Text = "Cancelling…";
     }
 
-    async void InstallServer(object sender, RoutedEventArgs e) => await Run("Downloading server and assets…", t => service.InstallServerAsync(Transfer(), t, release));
-    void Cancel(object sender, RoutedEventArgs e) { operation?.Cancel(); OperationText.Text = "Cancelling safely…"; }
-
-    void Open(string path) { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch (Exception e) { OperationText.Text = e.Message; } }
-    void OpenGameFolder(object sender, RoutedEventArgs e) { Directory.CreateDirectory(service.Game); Open(service.Game); }
-    void OpenPlayerLog(object sender, RoutedEventArgs e)
-    {
-        string path = Path.Combine(service.Game, "player.log");
-        if (File.Exists(path)) Open(path); else OperationText.Text = "No player.log yet. Launch the game once to create it.";
-    }
-    void OpenBackups(object sender, RoutedEventArgs e) { string path = Path.Combine(service.State, "backups"); Directory.CreateDirectory(path); Open(path); }
-    void OpenLauncherLog(object sender, RoutedEventArgs e) => Open(Path.Combine(service.State, "launcher.log"));
-    void OpenSdk(object sender, RoutedEventArgs e) => Open("https://dotnet.microsoft.com/en-us/download/dotnet/9.0");
-    void OpenPlayit(object sender, RoutedEventArgs e) => Open("https://playit.gg/");
-    void OpenPlayitGuide(object sender, RoutedEventArgs e) => Open("https://playit.gg/support/");
-    void OpenCredits(object sender, RoutedEventArgs e) => Open("https://github.com/ShuuuuShi/Durango-CustomServer");
+    // Preserved for the existing screenshot preview harness; this launcher has one page.
+    internal void ShowPage(string name) { }
 
     async void OnClosing(object? sender, CancelEventArgs e)
     {
@@ -337,10 +408,8 @@ public partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            OperationText.Text = error.Message;
-            Log("Could not close safely: " + error.Message);
             closing = false;
-            timer.Start();
+            MessageBox.Show(this, error.Message, "Durango server", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 }

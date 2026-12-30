@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace ProjectDoorango;
 
@@ -46,6 +47,50 @@ internal static class LauncherChecks
                   "logout removes account key from client config");
             await Reject(() => { LauncherService.UpdateAccountKey(config, "../invalid"); return Task.CompletedTask; },
                 "account key rejects path and delimiter characters");
+
+            string deviceRoot = Path.Combine(root, "device-profile-case");
+            using (var deviceService = new LauncherService(deviceRoot, _ => { }))
+            {
+                string deviceVaultPath = Path.Combine(deviceRoot, "account-profiles.v1.dat");
+                var deviceProfiles = new AccountProfileStore(deviceVaultPath);
+                deviceProfiles.InitializeFromConfig(deviceService.ReadAccountKey());
+                AccountProfile deviceProfile = deviceProfiles.ActiveProfile
+                    ?? throw new Exception("First-run device profile was not created.");
+                Check(deviceProfile.IsDeviceIdentity && deviceProfile.AccountKey.Length == 64 &&
+                      deviceProfile.AccountKey.All(Uri.IsHexDigit),
+                      "first-run without account config creates a valid unique device identity");
+                deviceService.SaveAccountKey(deviceProfile.AccountKey);
+                Check(deviceService.ReadAccountKey() == deviceProfile.AccountKey,
+                      "first-run device identity is written to offserver.txt");
+                var restartedDeviceProfiles = new AccountProfileStore(deviceVaultPath);
+                restartedDeviceProfiles.InitializeFromConfig(deviceService.ReadAccountKey());
+                Check(restartedDeviceProfiles.ActiveProfile is { } restoredDevice &&
+                      restoredDevice.Id == deviceProfile.Id && restoredDevice.AccountKey == deviceProfile.AccountKey,
+                      "first-run device identity remains stable after launcher restart");
+            }
+
+            string legacyVaultPath = Path.Combine(root, "legacy-empty-device-profile.v1.dat");
+            var legacyVault = new AccountProfileVault
+            {
+                ActiveProfileId = "legacy-device-profile",
+                Profiles = new List<AccountProfile>
+                {
+                    new("legacy-device-profile", "This device", "", true, DateTime.UtcNow)
+                }
+            };
+            byte[] legacyPlaintext = JsonSerializer.SerializeToUtf8Bytes(legacyVault);
+            byte[] legacyEncrypted = ProtectedData.Protect(
+                legacyPlaintext,
+                Encoding.UTF8.GetBytes("ProjectDoorango.AccountProfiles.v1"),
+                DataProtectionScope.CurrentUser);
+            File.WriteAllBytes(legacyVaultPath, legacyEncrypted);
+            CryptographicOperations.ZeroMemory(legacyPlaintext);
+            CryptographicOperations.ZeroMemory(legacyEncrypted);
+            var migratedLegacyProfiles = new AccountProfileStore(legacyVaultPath);
+            migratedLegacyProfiles.InitializeFromConfig("");
+            Check(migratedLegacyProfiles.ActiveProfile is { IsDeviceIdentity: true } migratedDevice &&
+                  migratedDevice.AccountKey.Length == 64 && migratedDevice.AccountKey.All(Uri.IsHexDigit),
+                  "legacy empty device profile migrates to a valid account identity");
 
             string vaultPath = Path.Combine(root, "account-profiles.v1.dat");
             var profileStore = new AccountProfileStore(vaultPath);

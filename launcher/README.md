@@ -6,29 +6,33 @@ Native Windows x64 launcher. Download [ProjectDoorango.exe](https://github.com/K
 
 Run `ProjectDoorango.exe` in the repository root. The packaged launcher is self-contained for Windows x64. It finds `game/` and `server/` beside the executable; development builds also find the repository above them.
 
-- **Play:** checks the selected server’s `/knock` readiness response, then starts the game. Installation and local server startup are separate actions. An already-running server can be used without taking ownership of it.
-- **Start / Stop:** builds and starts the local server, or requests a save and orderly shutdown. It never force-kills a game server. Closing the launcher also stops a server it started.
-- **Downloads:** checks `Kappach1n0D3V/ProjectDoorango/main`, pins an exact commit, and obtains its complete Git file list. The client comes from `game/` in that repository. Each extracted file must match its expected size and Git blob hash before installation. Downloads support progress, cancellation, staged extraction, and a backup of the previous installation. Settings in `offserver.txt`, including `account=`, are preserved.
-- **Server download:** installs `server/` from the same repository and verifies every server file against the selected commit. The immutable archive is cached in `.launcher/downloads/` and reused for both installations. Existing server folders are never overwritten.
-- **Settings:** Playit preparation guide, game folder, player log, backups, and the .NET SDK download page. Select the gateway only under Overview → Join a server. Playit public-endpoint support is pending; see the [setup requirements](../README.md#playit-setup-no-router-port-forwarding).
-- **Activity:** readable server/build/download output and access to the full launcher log.
+The launcher has a single home screen inspired by the supplied RO3Emu reference: no navigation sidebar or secondary menu. The header contains **Register**, **Login**, and **Logout**. The center panel accepts a gateway address and **Connect** tests it. The bottom dock shows the installed client version, readiness, and **Play**.
 
-No separate .NET installation is required for players. Git checkouts use a local source build and require the .NET 9 SDK. The launcher itself does not require a separate .NET installation. Downloads start only when requested. Put the launcher in a writable folder, outside Program Files. Client backups consume disk space and are retained for manual recovery.
+- **Register:** creates a local Durango account identity with a new random 256-bit account key.
+- **Login:** chooses one of the saved local identities and activates its key.
+- **Logout:** clears the active key from the client configuration. It does not delete characters or server saves.
+- **Connect:** tests the gateway's `/knock` endpoint and saves the selected server address.
+- **Play:** installs the client when missing. If the selected gateway is localhost and the server is stopped, Play installs the server files if needed, starts the server, and then launches the client. Remote servers must already be online.
+
+The launcher manages `game/offserver.txt` internally. It is not presented as a settings screen or file editor. The selected `account=` identity and `gateway=` address are preserved when the client is updated.
+
+For an existing client folder, pass its parent directory with `--root`. Example:
+
+```powershell
+ProjectDoorango.exe --root "E:\\Durango\\Resource"
+```
+
+This expects the client executable at `<root>\\game\\DurangoV2.exe`. The launcher can connect to a server running outside that root; it does not need to own the server.
+
+No separate .NET installation is required for players. Git checkouts use a local source build and require the .NET 9 SDK. Put the launcher in a writable folder, outside Program Files. Client backups consume disk space and are retained for manual recovery.
 
 Local preferences, logs, downloads and backups live in `.launcher/`, which is excluded from Git.
 
-## Account profiles
+## Account identity scope
 
-The Overview page includes local account profiles:
+Register and Login currently manage **local account-key identities**, not username/password accounts registered on the server. Login selects a saved identity on this Windows user profile. The current server accepts the account key as a bearer identity and does not yet expose username/password registration or password verification endpoints. The profile vault is encrypted with Windows DPAPI; the active key must also be written in plaintext to `offserver.txt` for the game client to read it.
 
-- **Create profile** generates a new random 256-bit account key. The server creates that identity's character slot the first time the game connects and a character is created.
-- **Login / switch** selects a saved profile and writes its `account=` key to `game/offserver.txt`.
-- **Logout** clears the configured key and signed-in selection. It does not delete server characters, saves, clans, or the saved profile.
-- Close Durango before switching or logging out. The client reads the account key during startup, and one installed game folder has one active `offserver.txt` value. If your existing client lives outside the repository, you can point the launcher at its parent directory with `ProjectDoorango.exe --root "E:\\Durango\\Resource"` (the launcher expects the client at `<root>\\game`). Set the Gateway to your running server, for example `http://127.0.0.1:8190`, and choose **Use server**; the launcher does not need to own that server.
-
-The profile vault is stored at `%LOCALAPPDATA%\\ProjectDoorango\\account-profiles.v1.dat` and encrypted with Windows DPAPI for the current Windows user. It cannot automatically be decrypted by a different Windows user or on another PC. The active key is also written in plain text to `game/offserver.txt` because the game client must read it; keep the game folder private and do not share that file.
-
-**Authentication scope:** these are local account-key profiles, not username/password accounts. The current server treats `account_id` as a bearer identity key. A real username/password registration service, HTTPS deployment, password recovery, and server-side logout/revocation are separate work and are not claimed by this feature. Do not expose the current HTTP gateway to untrusted networks.
+The profile vault is stored at `%LOCALAPPDATA%\\ProjectDoorango\\account-profiles.v1.dat`. It is protected for the current Windows user and cannot automatically be decrypted by a different Windows user or on another PC. Keep the game folder private and do not share `offserver.txt`.
 
 ## Limitations
 
