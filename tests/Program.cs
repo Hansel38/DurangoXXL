@@ -54,9 +54,24 @@ try
            (string)memberRows[0][0] == "regression-founder",
         "clan HTTP DTO serializes members as [entityId, roleId] pairs");
     Expect((int)clientClanJson["member_count"] == 2 &&
-           clientClanJson["appliers"].Values<string>().Contains("regression-applicant") &&
+           ((Newtonsoft.Json.Linq.JArray)clientClanJson["appliers"])
+               .Any(item => (string)item == "regression-applicant") &&
            (int)clientClanJson["role_infos"]["2"]["user_type"] == 1,
         "clan HTTP DTO includes counts, appliers, and the root role schema");
+
+    var memberContext = new PlayerContext();
+    memberContext.Initialize(null);
+    memberContext.PlayerInfo.PlayerEntityId = "regression-member";
+    var applicantContext = new PlayerContext();
+    applicantContext.Initialize(null);
+    applicantContext.PlayerInfo.PlayerEntityId = "regression-applicant";
+    reloadedClans.Reconcile(new[] { memberContext, applicantContext });
+    Expect(memberContext.AppearPlayer.Member.ClanId == restoredClan.Id &&
+           memberContext.AppearPlayer.Member.RoleId == ClanRecord.MemberRoleId,
+        "startup reconciliation restores clan membership into the player save cache");
+    Expect(applicantContext.AppearPlayer.Member.ApplyingClanId == restoredClan.Id,
+        "startup reconciliation restores pending clan application into the player cache");
+
     Expect(reloadedClans.Search("regression").Count() == 1,
         "clan search matches names case-insensitively");
 }
