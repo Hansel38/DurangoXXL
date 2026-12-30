@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>ProjectDoorango</AssemblyName>
-    <Version>0.1.4</Version>
+    <Version>0.1.5</Version>
     <ApplicationIcon>Assets/Doorango.ico</ApplicationIcon>
     <StartupObject>ProjectDoorango.Program</StartupObject>
   </PropertyGroup>
