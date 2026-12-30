@@ -419,7 +419,7 @@ public partial class Player
         //    ⇒ ส่ง _Costs = null ได้ ตัว Pack แปลงเป็น map ขนาด 0 ให้ (Messages/Costs.cs:23-27)
         // หมายเหตุ: ClanSystem.GetClanFund ยิงเฉพาะตอน PlayerClan != null ⇒ ในทางปฏิบัติ
         //           ยังมาไม่ถึงจนกว่าจะมีเผ่าจริง แต่ลงทะเบียนไว้ให้ครบชนิด
-        // Creation is free in this server build, so the matching cost query returns an empty Costs map.
+        // Creation is free in this server build; the client still needs a selectable currency row, so return TStone => 0.
         _connection.Recv(delegate(GetClanCreationCosts msg, PacketHeader header)
         {
             // ClanMakePage builds its selectable currency buttons from Costs._Costs.
