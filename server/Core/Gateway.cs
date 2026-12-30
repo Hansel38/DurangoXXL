@@ -945,11 +945,15 @@ public class Gateway
                     return new WebServer.NotFountResponse();
 
                 string keyword = request.QueryString["keyword"];
-                var clans = _host.Clans?.Search(keyword)
-                    .Select(clan => clan.ToClientJson()).ToArray() ?? Array.Empty<JObject>();
+                var clanArray = new JArray();
+                if (_host.Clans != null)
+                {
+                    foreach (ClanRecord clan in _host.Clans.Search(keyword))
+                        clanArray.Add(clan.ToClientJson());
+                }
                 return new WebServer.JsonResponse(new JObject
                 {
-                    ["clans"] = new JArray(clans)
+                    ["clans"] = clanArray
                 }.ToString());
             };
         }
