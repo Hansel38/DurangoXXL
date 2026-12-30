@@ -48,6 +48,9 @@ public class GameServer
     /// </summary>
     public WorldRegistry Worlds { get; set; }
 
+    /// <summary>Shared cluster-wide clan registry.</summary>
+    public ClanRegistry Clans { get; set; }
+
     /// <summary>โลกที่ผู้เล่นคนนี้อยู่ — ตกไปที่โลกตั้งต้นถ้ายังไม่มีระบบหลายเกาะ</summary>
     public World WorldOf(PlayerContext context) =>
         Worlds == null ? World : Worlds.GetOrCreate(context?.RegionId);
@@ -344,7 +347,7 @@ public class GameServer
                 connection.Send(default(OK), readyHeader.Seq);
                 bool flag = playerContext.EntityId == text;
                 World playerWorld = WorldOf(playerContext);
-                Player player = new(text, connection, playerWorld, playerContext, flag);
+                Player player = new(text, connection, playerWorld, playerContext, flag, Clans, GetPlayerContext);
                 if (flag)
                 {
                     player.ContextChanged += delegate
