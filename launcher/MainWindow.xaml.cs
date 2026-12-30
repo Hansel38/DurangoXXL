@@ -11,6 +11,7 @@ namespace ProjectDoorango;
 public partial class MainWindow : Window
 {
     readonly LauncherService service;
+    readonly AccountProfileStore accounts;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly object logLock = new();
     Preferences prefs;
@@ -25,9 +26,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.preview = preview;
         service = new LauncherService(root, Log);
+        accounts = new AccountProfileStore();
+        accounts.InitializeFromConfig(service.ReadAccountKey());
         prefs = service.LoadPreferences();
         RemoteGatewayInput.Text = prefs.Gateway;
         RootLabel.Text = "Installation folder: " + service.Root;
+        RefreshAccountProfiles();
         ShowPage("Home");
         UpdateControls();
         Log("ProjectDoorango launcher ready. No downloads begin automatically.");
@@ -64,7 +68,7 @@ public partial class MainWindow : Window
         GatewaySummary.Text = prefs.Gateway;
         ServerStatus.Text = service.OwnsServer ? "Running" : service.ServerInstalled ? "Ready to start" : "Not installed";
         ServerHint.Text = service.OwnsServer ? "Started by this launcher" : "Your own world, on this PC";
-        PlayButton.IsEnabled = !busy;
+        PlayButton.IsEnabled = !busy && (!service.GameInstalled || accounts.ActiveProfile != null);
         StartButton.IsEnabled = !busy && !service.OwnsServer && service.GameInstalled && !service.GameRunning;
         StopButton.IsEnabled = !busy && service.OwnsServer;
         RemoteGatewayInput.IsEnabled = !busy && !service.OwnsServer && !service.GameRunning;
@@ -73,6 +77,12 @@ public partial class MainWindow : Window
         InstallClientButton.IsEnabled = !busy && release != null;
         InstallServerButton.IsEnabled = !busy && !Directory.Exists(service.Server);
         InstallServerButton.Content = Directory.Exists(service.Server) ? "Server folder already present" : "Download server files";
+        bool accountEditable = !busy && !service.GameRunning;
+        AccountProfilePicker.IsEnabled = accountEditable;
+        AccountProfileNameInput.IsEnabled = accountEditable;
+        CreateAccountProfileButton.IsEnabled = accountEditable;
+        ActivateAccountProfileButton.IsEnabled = accountEditable && AccountProfilePicker.SelectedItem is AccountProfile;
+        LogoutAccountProfileButton.IsEnabled = accountEditable && accounts.ActiveProfile != null;
     }
 
     async Task RefreshStatus()
@@ -144,6 +154,77 @@ public partial class MainWindow : Window
         Progress.Value = Math.Max(0, p.Percent);
     });
 
+    void RefreshAccountProfiles()
+    {
+        AccountProfilePicker.ItemsSource = null;
+        AccountProfilePicker.ItemsSource = accounts.Profiles;
+        AccountProfile? active = accounts.ActiveProfile;
+        AccountProfilePicker.SelectedValue = active?.Id;
+        ActiveAccountLabel.Text = active == null
+            ? "Signed out · choose a profile before playing"
+            : "Active account: " + active.Name;
+    }
+
+    void AccountProfileSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateControls();
+
+    void CreateAccountProfile(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (service.GameRunning) throw new InvalidOperationException("Close Durango before creating or changing an account profile.");
+            AccountProfile profile = accounts.Create(AccountProfileNameInput.Text);
+            AccountProfileNameInput.Clear();
+            RefreshAccountProfiles();
+            AccountProfilePicker.SelectedValue = profile.Id;
+            OperationText.Text = $"Profile '{profile.Name}' created. Choose Login / switch to activate it.";
+            Log("Created a new local account identity profile: " + profile.Name);
+            UpdateControls();
+        }
+        catch (Exception error)
+        {
+            OperationText.Text = error.Message;
+            Log("Account profile creation failed: " + error.Message);
+        }
+    }
+
+    void ActivateAccountProfile(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (AccountProfilePicker.SelectedItem is not AccountProfile profile)
+                throw new InvalidOperationException("Choose an account profile first.");
+            service.SaveAccountKey(profile.AccountKey);
+            accounts.Activate(profile.Id);
+            RefreshAccountProfiles();
+            OperationText.Text = $"Account '{profile.Name}' is active. Launch Durango to use it.";
+            Log("Activated local account profile: " + profile.Name);
+            UpdateControls();
+        }
+        catch (Exception error)
+        {
+            OperationText.Text = error.Message;
+            Log("Account profile activation failed: " + error.Message);
+        }
+    }
+
+    void LogoutAccountProfile(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            service.SaveAccountKey(string.Empty);
+            accounts.Logout();
+            RefreshAccountProfiles();
+            OperationText.Text = "Signed out. Your saved server characters and account profiles were not deleted.";
+            Log("Signed out of the active local account profile.");
+            UpdateControls();
+        }
+        catch (Exception error)
+        {
+            OperationText.Text = error.Message;
+            Log("Account logout failed: " + error.Message);
+        }
+    }
+
     void Navigate(object sender, RoutedEventArgs e) => ShowPage((string)((Button)sender).Tag);
     internal void ShowPage(string name)
     {
@@ -168,6 +249,8 @@ public partial class MainWindow : Window
                 await service.InstallClientAsync(release, prefs, Transfer(), token);
                 return;
             }
+            if (accounts.ActiveProfile == null)
+                throw new InvalidOperationException("Log in to an account profile before launching Durango.");
             service.SavePreferences(prefs with { AutoStart = false });
             if (!await service.IsOnlineAsync(prefs.Gateway, token))
             {

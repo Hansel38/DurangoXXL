@@ -108,6 +108,49 @@ public sealed class LauncherService : IDisposable
         AtomicWrite(Path.Combine(State, "settings.json"), JsonSerializer.Serialize(prefs with { Gateway = gateway }));
     }
 
+    public string ReadAccountKey()
+    {
+        string config = Path.Combine(Game, "offserver.txt");
+        if (!File.Exists(config)) return string.Empty;
+
+        foreach (string line in File.ReadLines(config))
+        {
+            string trimmed = line.Trim();
+            if (!trimmed.StartsWith("account=", StringComparison.OrdinalIgnoreCase)) continue;
+            string key = trimmed[(trimmed.IndexOf('=') + 1)..].Trim();
+            AccountProfileStore.ValidateAccountKey(key, allowEmpty: true);
+            return key;
+        }
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Applies the selected identity to the client config. The game must be closed:
+    /// the client reads this value during startup and all launches share this game folder.
+    /// </summary>
+    public void SaveAccountKey(string accountKey)
+    {
+        if (GameRunning)
+            throw new InvalidOperationException("Close Durango before switching or logging out of an account.");
+
+        AccountProfileStore.ValidateAccountKey(accountKey, allowEmpty: true);
+        Directory.CreateDirectory(Game);
+        string config = Path.Combine(Game, "offserver.txt");
+        string original = File.Exists(config)
+            ? File.ReadAllText(config)
+            : "# ProjectDoorango connection\nname=ProjectDoorango\n";
+        AtomicWrite(config, UpdateAccountKey(original, accountKey));
+    }
+
+    public static string UpdateAccountKey(string content, string accountKey)
+    {
+        AccountProfileStore.ValidateAccountKey(accountKey, allowEmpty: true);
+        var lines = content.Replace("\r\n", "\n").Split('\n').ToList();
+        lines.RemoveAll(line => line.TrimStart().StartsWith("account=", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrEmpty(accountKey)) lines.Add("account=" + accountKey);
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
     public static string UpdateGateway(string content, string gateway)
     {
         ParseGateway(gateway);

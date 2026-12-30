@@ -38,6 +38,36 @@ internal static class LauncherChecks
             Check(saved.Contains("account=keep-this-key") && saved.Contains("# keep comment") && saved.Contains("name=My world"), "gateway edits preserve account, comments and name");
             Check(saved.Split("gateway=").Length == 2, "duplicate gateway lines collapse to one");
             Check(service.LoadPreferences().Gateway == "http://127.0.0.1:8190", "settings round-trip");
+
+            string switchedConfig = LauncherService.UpdateAccountKey(config, "new-account-key_123");
+            Check(switchedConfig.Contains("account=new-account-key_123") && switchedConfig.Contains("gateway=http://old:80")
+                  && switchedConfig.Contains("name=My world"), "account key update preserves gateway, name and comments");
+            Check(!LauncherService.UpdateAccountKey(switchedConfig, "").Contains("account="),
+                  "logout removes account key from client config");
+            await Reject(() => { LauncherService.UpdateAccountKey(config, "../invalid"); return Task.CompletedTask; },
+                "account key rejects path and delimiter characters");
+
+            string vaultPath = Path.Combine(root, "account-profiles.v1.dat");
+            var profileStore = new AccountProfileStore(vaultPath);
+            profileStore.InitializeFromConfig("legacy-account-key");
+            Check(profileStore.ActiveProfile is { Name: "Existing account", AccountKey: "legacy-account-key" },
+                  "first run imports the existing account identity");
+            AccountProfile secondProfile = profileStore.Create("Second account");
+            Check(secondProfile.AccountKey.Length == 64 && secondProfile.AccountKey.All(Uri.IsHexDigit),
+                  "new account profile receives a cryptographically random account key");
+            profileStore.Activate(secondProfile.Id);
+            byte[] encryptedVault = File.ReadAllBytes(vaultPath);
+            Check(!Encoding.UTF8.GetString(encryptedVault).Contains(secondProfile.AccountKey, StringComparison.Ordinal),
+                  "account profile vault is encrypted for the current Windows user");
+            var reloadedProfiles = new AccountProfileStore(vaultPath);
+            reloadedProfiles.InitializeFromConfig(secondProfile.AccountKey);
+            Check(reloadedProfiles.ActiveProfile?.Id == secondProfile.Id,
+                  "account profile and active selection survive launcher restart");
+            reloadedProfiles.Logout();
+            var signedOutProfiles = new AccountProfileStore(vaultPath);
+            signedOutProfiles.InitializeFromConfig("");
+            Check(signedOutProfiles.ActiveProfile == null,
+                  "signed-out state stays signed out after launcher restart");
             Check(LauncherService.NormalizeGateway("192.168.1.20") == "http://192.168.1.20:8190", "bare IP defaults to gateway port 8190");
             Check(LauncherService.NormalizeGateway("example.com:8290") == "http://example.com:8290", "custom gateway port preserved");
             Check(LauncherService.NormalizeGateway("https://example.com") == "https://example.com", "HTTPS gateway preserved");
