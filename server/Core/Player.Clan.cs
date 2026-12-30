@@ -44,6 +44,7 @@ public partial class Player
         _connection.Recv(delegate(MakeClan msg, PacketHeader header)
         {
             string name = (msg.ClanName ?? string.Empty).Trim();
+            Console.WriteLine($"[clan] MakeClan received from {EntityId}: currency={msg.Currency}, name_length={name.Length}");
             if (_clanRegistry == null) { AbortClan(header.Seq, "ระบบเผ่ายังไม่พร้อมใช้งาน"); return; }
             if (!string.IsNullOrEmpty(CurrentMember.ClanId) || !string.IsNullOrEmpty(CurrentMember.ApplyingClanId))
             { AbortClan(header.Seq, "คุณเป็นสมาชิกหรือกำลังสมัครเข้าเผ่าอยู่แล้ว"); return; }
@@ -418,10 +419,21 @@ public partial class Player
         //    ⇒ ส่ง _Costs = null ได้ ตัว Pack แปลงเป็น map ขนาด 0 ให้ (Messages/Costs.cs:23-27)
         // หมายเหตุ: ClanSystem.GetClanFund ยิงเฉพาะตอน PlayerClan != null ⇒ ในทางปฏิบัติ
         //           ยังมาไม่ถึงจนกว่าจะมีเผ่าจริง แต่ลงทะเบียนไว้ให้ครบชนิด
-        // Creation is free in this server build, so the matching cost query returns an empty Costs map.
+        // Creation is free in this server build; the client still needs a selectable currency row, so return TStone => 0.
         _connection.Recv(delegate(GetClanCreationCosts msg, PacketHeader header)
         {
-            Send(new Costs(), header.Seq);
+            // ClanMakePage builds its selectable currency buttons from Costs._Costs.
+            // An empty map creates zero buttons, so the client cannot reach MakeClan.
+            // This server uses TStone as its only supported wallet currency; zero is the
+            // explicitly free creation policy for this build.
+            Console.WriteLine($"[clan] GetClanCreationCosts requested by {EntityId}; returning free TStone option (0)");
+            Send(new Costs
+            {
+                _Costs = new Dictionary<Shared.Economy.Currency, long>
+                {
+                    [Shared.Economy.Currency.TStone] = 0L
+                }
+            }, header.Seq);
         });
 
         _connection.Recv(delegate(GetClanFund msg, PacketHeader header)
