@@ -126,8 +126,8 @@ VALUES ($account_id, $email, $salt, $hash, $owner_key, $created_utc);";
             throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID, email, or password.");
 
         using var connection = Open();
-        string accountId = null;
-        string email = null;
+        string storedAccountId = null;
+        string storedEmail = null;
         byte[] salt = null;
         byte[] expectedHash = null;
 
@@ -144,8 +144,8 @@ LIMIT 1;";
             using var reader = query.ExecuteReader();
             if (reader.Read())
             {
-                accountId = reader.GetString(0);
-                email = reader.GetString(1);
+                storedAccountId = reader.GetString(0);
+                storedEmail = reader.GetString(1);
                 salt = (byte[])reader[2];
                 expectedHash = (byte[])reader[3];
             }
@@ -168,7 +168,7 @@ LIMIT 1;";
             throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID/email or password.");
 
         using var transaction = connection.BeginTransaction();
-        AccountAuthSession session = CreateSession(connection, transaction, accountId, email);
+        AccountAuthSession session = CreateSession(connection, transaction, storedAccountId, storedEmail);
         transaction.Commit();
         return session;
     }
