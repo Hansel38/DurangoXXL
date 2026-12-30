@@ -175,15 +175,49 @@ try
     player.ContextChanged += () => { Call(player, "FlushPersistedState"); changes++; };
     var pets = Player.PetStore.Of(player.EntityId);
     pets.Add(new Player.PetStore.Entry { Pet = new Pet { EntityId = "regression-pet" } });
+    var petsInfoReplies = new HashSet<uint>();
+    bool grazingPetReturnedToClient = false;
+    bool petsInfoWasUnhandled = false;
+    receiving.OnUnhandled = (header, payload) =>
+    {
+        if (header.TypeCode == PetsInfo.TypeCode) petsInfoWasUnhandled = true;
+    };
+    receiving.Recv(delegate(PetsInfo msg, PacketHeader header)
+    {
+        petsInfoReplies.Add(header.ReplyOf);
+        if (header.ReplyOf == 44u)
+        {
+            grazingPetReturnedToClient =
+                msg.GrazedPets.Data?.Any(pet => pet.EntityId == "regression-pet") == true &&
+                msg.Pets.Data?.Any(pet => pet.EntityId == "regression-pet") != true;
+        }
+    });
+    void ReceivePetsInfo(uint seq)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (!petsInfoReplies.Contains(seq) && DateTime.UtcNow < deadline)
+        {
+            sending.Process();
+            receiving.Process();
+            Thread.Sleep(5);
+        }
+        Expect(petsInfoReplies.Contains(seq), "pet info response preserves request sequence " + seq);
+    }
+
     Call(player, "HandleGrazePetsMsg", new GrazePets { PetIdsToGraze = new[] { "regression-pet" } }, 44u);
+    ReceivePetsInfo(44);
+    Expect(grazingPetReturnedToClient, "grazed pet is returned in the client pet-info response");
     Expect(changes == 1 && context.Pets.Count == 1 && context.Pets[0].Grazing,
         "grazing synchronizes the player save immediately");
     Expect(worldContext.GrazedPetList.Count == 1, "grazing updates the world list");
     Call(player, "HandleGrazePetsMsg", new GrazePets { PetIdsToGraze = Array.Empty<string>() }, 45u);
+    ReceivePetsInfo(45);
     Expect(changes == 2 && !context.Pets[0].Grazing && worldContext.GrazedPetList.Count == 0,
         "recalling grazing pets synchronizes both saves");
     Call(player, "HandleGrazePetsMsg", new GrazePets { PetIdsToGraze = Array.Empty<string>() }, 46u);
+    ReceivePetsInfo(46);
     Expect(changes == 2, "unchanged grazing selection does not trigger another save");
+    Expect(!petsInfoWasUnhandled, "client test connection handles all pet-info replies");
     pets.Clear();
 
     // Clan notification preferences use the now-routable Radiotower connection.
