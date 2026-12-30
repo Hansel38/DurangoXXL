@@ -40,6 +40,7 @@ public sealed class LauncherAuthSessionStore
         }
         catch (CryptographicException error)
         {
+            CryptographicOperations.ZeroMemory(encrypted);
             throw new InvalidOperationException(
                 "The saved login session cannot be decrypted for this Windows user. The file was not changed.",
                 error);
@@ -79,7 +80,7 @@ public sealed class LauncherAuthSessionStore
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         byte[] plaintext = JsonSerializer.SerializeToUtf8Bytes(session);
-        byte[] encrypted = null;
+        byte[]? encrypted = null;
         try
         {
             encrypted = ProtectedData.Protect(plaintext, Entropy, DataProtectionScope.CurrentUser);
