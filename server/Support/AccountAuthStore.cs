@@ -117,11 +117,13 @@ VALUES ($account_id, $email, $salt, $hash, $owner_key, $created_utc);";
     }
 
     /// <summary>Login accepts either the account ID or its registered email address.</summary>
-    public AccountAuthSession Login(string accountIdOrEmail, string password)
+    public AccountAuthSession Login(string accountId, string email, string password)
     {
-        string identifier = (accountIdOrEmail ?? string.Empty).Trim();
-        if (identifier.Length is < 1 or > 254 || string.IsNullOrEmpty(password) || password.Length > 128)
-            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID/email or password.");
+        accountId = (accountId ?? string.Empty).Trim();
+        email = (email ?? string.Empty).Trim();
+        if (accountId.Length is < 3 or > 24 || email.Length is < 6 or > 254 ||
+            string.IsNullOrEmpty(password) || password.Length > 128)
+            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID, email, or password.");
 
         using var connection = Open();
         string accountId = null;
@@ -134,10 +136,11 @@ VALUES ($account_id, $email, $salt, $hash, $owner_key, $created_utc);";
             query.CommandText = @"
 SELECT account_id, email, password_salt, password_hash
 FROM accounts
-WHERE account_id = $identifier COLLATE NOCASE
-   OR email = $identifier COLLATE NOCASE
+WHERE account_id = $account_id COLLATE NOCASE
+  AND email = $email COLLATE NOCASE
 LIMIT 1;";
-            query.Parameters.AddWithValue("$identifier", identifier);
+            query.Parameters.AddWithValue("$account_id", accountId);
+            query.Parameters.AddWithValue("$email", email);
             using var reader = query.ExecuteReader();
             if (reader.Read())
             {
