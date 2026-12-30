@@ -100,6 +100,7 @@ try
 }
 finally
 {
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     foreach (string file in Directory.GetFiles(authTempDir))
     {
         try { File.Delete(file); } catch (IOException) { }
