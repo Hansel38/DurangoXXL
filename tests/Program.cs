@@ -114,6 +114,8 @@ finally
 {
     if (System.IO.File.Exists(clanTempPath)) System.IO.File.Delete(clanTempPath);
     if (System.IO.File.Exists(clanTempPath + ".bak")) System.IO.File.Delete(clanTempPath + ".bak");
+    if (System.IO.File.Exists(clanTempPath + ".founder.player")) System.IO.File.Delete(clanTempPath + ".founder.player");
+    if (System.IO.File.Exists(clanTempPath + ".founder.player.bak")) System.IO.File.Delete(clanTempPath + ".founder.player.bak");
 }
 
 
