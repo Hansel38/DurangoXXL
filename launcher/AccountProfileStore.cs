@@ -67,11 +67,12 @@ public sealed class AccountProfileStore
         }
 
         // A null active profile is an intentional signed-out state.
-        if (ActiveProfile == null) return;
+        AccountProfile? activeProfile = ActiveProfile;
+        if (activeProfile == null) return;
 
         if (string.IsNullOrEmpty(configuredAccountKey))
         {
-            AccountProfile active = ActiveProfile;
+            AccountProfile active = activeProfile;
             if (string.IsNullOrEmpty(active.AccountKey))
             {
                 // Migrate older empty "This device" profiles to a real server identity.
@@ -83,16 +84,28 @@ public sealed class AccountProfileStore
             }
 
             AccountProfile? device = vault.Profiles.FirstOrDefault(p => p.IsDeviceIdentity);
+            bool changed = false;
             if (device == null)
             {
                 device = NewProfile("This device", GenerateAccountKey(), isDeviceIdentity: true);
                 vault.Profiles.Add(device);
+                changed = true;
             }
+            else if (string.IsNullOrEmpty(device.AccountKey))
+            {
+                int deviceIndex = vault.Profiles.FindIndex(p =>
+                    string.Equals(p.Id, device.Id, StringComparison.Ordinal));
+                device = device with { AccountKey = GenerateAccountKey() };
+                vault.Profiles[deviceIndex] = device;
+                changed = true;
+            }
+
             if (!string.Equals(vault.ActiveProfileId, device.Id, StringComparison.Ordinal))
             {
                 vault.ActiveProfileId = device.Id;
-                Save();
+                changed = true;
             }
+            if (changed) Save();
             return;
         }
 
