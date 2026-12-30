@@ -40,7 +40,7 @@ Do not delete or regenerate the old `account=` value before registering the acco
 ## Launcher endpoints
 
 - `POST /auth/register`: account ID, email, password, and optional legacy game key.
-- `POST /auth/login`: account ID or email and password.
+- `POST /auth/login`: account ID, registered email, and password; both identifiers must match the same account.
 - `GET /auth/me`: verifies the bearer session token and returns account ID/email.
 - `POST /auth/logout`: revokes the launcher session and its associated game access key.
 
