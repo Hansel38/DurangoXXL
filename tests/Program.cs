@@ -59,6 +59,14 @@ try
            (int)clientClanJson["role_infos"]["2"]["user_type"] == 1,
         "clan HTTP DTO includes counts, appliers, and the root role schema");
 
+    // A clan without a custom emblem still receives this request from the client.
+    // Verify Gateway routes it intentionally rather than falling through to its 400 catch-all.
+    var gatewayRouteProbe = new Gateway(null, null, null, null);
+    var clanEmblemRoute = typeof(Gateway).GetMethod("UnhandledUrl", Private)!
+        .Invoke(gatewayRouteProbe, new object[] { "/clans/regression-clan/emblem.png" });
+    Expect(clanEmblemRoute != null,
+        "clan emblem URL has an explicit fallback route instead of the generic bad-request response");
+
     var memberContext = new PlayerContext();
     memberContext.Initialize(null);
     memberContext.PlayerInfo.PlayerEntityId = "regression-member";
