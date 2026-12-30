@@ -155,6 +155,7 @@ public class Gateway
             {
                 AccountAuthSession session = _authStore.Login(
                     ReadPostValue(fields, "account_id"),
+                    ReadPostValue(fields, "email"),
                     ReadPostValue(fields, "password"));
                 Console.WriteLine($"[auth] login succeeded for '{session.AccountId}'");
                 return AuthSessionJson(session);
