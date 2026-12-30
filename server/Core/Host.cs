@@ -233,6 +233,7 @@ public class Host
         // รายชื่อที่ถูกแบน — เก็บข้างไฟล์เซฟของ cluster นี้ (คนละ cluster คนละรายชื่อ)
         BanList.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "bans.json"));
         Clans = ClanRegistry.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "clans.json"));
+        Clans.Reconcile(_contexts.Select(context => context.Player));
     }
 
     public void Start(int gamePort, int gatewayPort, string publicHost, string androidBundlesDir, string assetsDir, string dataDir = null)
@@ -281,6 +282,7 @@ public class Host
         GameServer?.Close();
         // เซฟโลกทุกสล็อตก่อนปิด (ต้นฉบับ: Ctrl+C ผ่าน Server.EndServer → World.Save)
         _worldCtx?.Save(persistent: false);
+        Clans?.Save();
     }
 
     /// <summary>
