@@ -133,7 +133,7 @@ public sealed class LauncherService : IDisposable
         string gateway, string accountId, string email, string password,
         string legacyAccountKey, CancellationToken token)
     {
-        EnsureSecureAuthGateway(gateway);
+        EnsureSecureAccountGateway(gateway);
         var fields = new Dictionary<string, string>
         {
             ["account_id"] = accountId,
@@ -153,7 +153,7 @@ public sealed class LauncherService : IDisposable
     public async Task<LauncherAccountSession> LoginAccountAsync(
         string gateway, string accountIdOrEmail, string password, CancellationToken token)
     {
-        EnsureSecureAuthGateway(gateway);
+        EnsureSecureAccountGateway(gateway);
         var fields = new Dictionary<string, string>
         {
             ["account_id"] = accountIdOrEmail,
@@ -169,7 +169,7 @@ public sealed class LauncherService : IDisposable
     public async Task<LauncherAccountIdentity?> GetAccountIdentityAsync(
         LauncherAccountSession session, CancellationToken token = default)
     {
-        EnsureSecureAuthGateway(session.Gateway);
+        EnsureSecureAccountGateway(session.Gateway);
         var result = await SendAuthRequestAsync(
             session.Gateway, System.Net.Http.HttpMethod.Get, "auth/me", null, session.SessionToken, token);
         if (result.Status == System.Net.HttpStatusCode.Unauthorized) return null;
@@ -184,7 +184,7 @@ public sealed class LauncherService : IDisposable
 
     public async Task LogoutAccountAsync(LauncherAccountSession session, CancellationToken token = default)
     {
-        EnsureSecureAuthGateway(session.Gateway);
+        EnsureSecureAccountGateway(session.Gateway);
         var result = await SendAuthRequestAsync(
             session.Gateway, System.Net.Http.HttpMethod.Post, "auth/logout",
             new Dictionary<string, string>(), session.SessionToken, token);
@@ -237,7 +237,7 @@ public sealed class LauncherService : IDisposable
             : message);
     }
 
-    private static void EnsureSecureAuthGateway(string gateway)
+    public static void EnsureSecureAccountGateway(string gateway)
     {
         Uri uri = ParseGateway(gateway);
         if (uri.Scheme != "https" && !uri.IsLoopback)
