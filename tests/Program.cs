@@ -55,23 +55,27 @@ try
            !authDatabaseText.Contains(registered.GameAccountKey, StringComparison.Ordinal),
         "server database stores password and session credentials only as hashes");
     var restartedAuthStore = new AccountAuthStore(authDatabasePath);
-    AccountAuthSession restartedLogin = restartedAuthStore.Login(email, password);
+    AccountAuthSession restartedLogin = restartedAuthStore.Login(accountId, email, password);
     Expect(restartedAuthStore.ResolveOwnerKey(restartedLogin.GameAccountKey) == legacyKey,
         "server account credentials and character ownership survive a server restart");
     AccountAuthIdentity identity = authStore.FindSession(registered.SessionToken);
     Expect(identity?.AccountId == accountId && identity.Email == email,
         "server session token resolves the registered account identity");
 
-    AccountAuthSession loginById = authStore.Login(accountId, password);
-    AccountAuthSession loginByEmail = authStore.Login(email.ToUpperInvariant(), password);
+    AccountAuthSession loginById = authStore.Login(accountId, email, password);
+    AccountAuthSession loginByEmail = authStore.Login(accountId, email.ToUpperInvariant(), password);
     Expect(authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey &&
            authStore.ResolveOwnerKey(loginByEmail.GameAccountKey) == legacyKey,
         "account ID and email login both recover the same character ownership");
+    bool mismatchedEmailRejected = false;
+    try { authStore.Login(accountId, "wrong@example.test", password); }
+    catch (AccountAuthException e) { mismatchedEmailRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
+    Expect(mismatchedEmailRejected, "server rejects a correct password paired with the wrong email");
     Expect(loginById.GameAccountKey != registered.GameAccountKey,
         "each login receives a separate revocable game access key");
 
     bool badPasswordRejected = false;
-    try { authStore.Login(accountId, "incorrect-password"); }
+    try { authStore.Login(accountId, email, "incorrect-password"); }
     catch (AccountAuthException e) { badPasswordRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
     Expect(badPasswordRejected, "server rejects an incorrect account password");
 
