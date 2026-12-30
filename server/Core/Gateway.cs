@@ -116,11 +116,11 @@ public class Gateway
         // Password hashing runs on WebServer worker threads, not on the 120 TPS game loop.
         _webServer.PostRoute["/auth/register"] = (HttpListenerRequest request, Dictionary<string, string> fields) =>
         {
-            if (!AllowAuthAttempt(request))
-                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
             if (!IsAuthTransportAllowed(request))
                 return AuthError((HttpStatusCode)426, "https_required",
                     "Account registration requires HTTPS except on the local server machine.");
+            if (!AllowAuthAttempt(request))
+                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
 
             try
             {
@@ -145,11 +145,11 @@ public class Gateway
 
         _webServer.PostRoute["/auth/login"] = (HttpListenerRequest request, Dictionary<string, string> fields) =>
         {
-            if (!AllowAuthAttempt(request))
-                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
             if (!IsAuthTransportAllowed(request))
                 return AuthError((HttpStatusCode)426, "https_required",
                     "Account login requires HTTPS except on the local server machine.");
+            if (!AllowAuthAttempt(request))
+                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
 
             try
             {
