@@ -279,8 +279,6 @@ try
            !restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.ClanWar],
         "clan notification settings restore on reconnect with a non-null response map");
 
-
-
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
     Set(manager, "_rng", new Random(7));
