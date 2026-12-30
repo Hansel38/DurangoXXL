@@ -90,9 +90,13 @@ public class Gateway
     public void Start(int port)
     {
         Port = port;
-        string dataRoot = !string.IsNullOrWhiteSpace(DataDir)
-            ? DataDir
-            : (!string.IsNullOrWhiteSpace(Json.DataDir) ? Json.DataDir : AppContext.BaseDirectory);
+        // Keep account records next to the persistent player/world saves, not inside the
+        // replaceable game asset directory. Program sets AppData.BasePath to <data parent>/AppData-nx.
+        string dataRoot = !string.IsNullOrWhiteSpace(AppData.BasePath)
+            ? AppData.BasePath
+            : (!string.IsNullOrWhiteSpace(DataDir)
+                ? DataDir
+                : (!string.IsNullOrWhiteSpace(Json.DataDir) ? Json.DataDir : AppContext.BaseDirectory));
         _authStore = new AccountAuthStore(Path.Combine(dataRoot, "auth", "accounts.sqlite3"));
         _webServer = new WebServer(port);
         _webServer.BackgroundRoutes.Add("/auth/register");
