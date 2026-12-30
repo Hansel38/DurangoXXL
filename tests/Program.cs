@@ -49,12 +49,13 @@ try
         "server registration creates a session and game key without returning a password");
     Expect(authStore.ResolveOwnerKey(registered.GameAccountKey) == legacyKey,
         "registered account adopts the existing character owner key");
-    byte[] authDatabaseBytes = File.ReadAllBytes(authDatabasePath);
-    string authDatabaseText = Encoding.UTF8.GetString(authDatabaseBytes);
-    Expect(!authDatabaseText.Contains(password, StringComparison.Ordinal) &&
-           !authDatabaseText.Contains(registered.SessionToken, StringComparison.Ordinal) &&
-           !authDatabaseText.Contains(registered.GameAccountKey, StringComparison.Ordinal),
-        "server database stores password and session credentials only as hashes");
+    string authStorageText = string.Join(
+        Environment.NewLine,
+        Directory.GetFiles(authTempDir).Select(file => Encoding.UTF8.GetString(File.ReadAllBytes(file))));
+    Expect(!authStorageText.Contains(password, StringComparison.Ordinal) &&
+           !authStorageText.Contains(registered.SessionToken, StringComparison.Ordinal) &&
+           !authStorageText.Contains(registered.GameAccountKey, StringComparison.Ordinal),
+        "server database and SQLite WAL store password and session credentials only as hashes");
     var restartedAuthStore = new AccountAuthStore(authDatabasePath);
     AccountAuthSession restartedLogin = restartedAuthStore.Login(accountId, email, password);
     Expect(restartedAuthStore.ResolveOwnerKey(restartedLogin.GameAccountKey) == legacyKey,
@@ -84,6 +85,11 @@ try
     try { authStore.Register(accountId, "other@example.test", password, null); }
     catch (AccountAuthException e) { duplicateRejected = e.StatusCode == HttpStatusCode.Conflict; }
     Expect(duplicateRejected, "server rejects duplicate account IDs");
+
+    bool duplicateEmailRejected = false;
+    try { authStore.Register("another-player", email, password, null); }
+    catch (AccountAuthException e) { duplicateEmailRejected = e.StatusCode == HttpStatusCode.Conflict; }
+    Expect(duplicateEmailRejected, "server rejects duplicate email addresses");
 
     Expect(authStore.RevokeSession(registered.SessionToken) &&
            authStore.FindSession(registered.SessionToken) == null &&
