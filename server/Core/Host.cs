@@ -134,6 +134,9 @@ public class Host
     /// <summary>โลกของทุกเกาะ (ระบบล่องเรือ) — สร้างหลัง GameServer ใน Start()</summary>
     public WorldRegistry Worlds { get; private set; }
 
+    /// <summary>Cluster-wide clan registry shared by all islands and gameplay connections.</summary>
+    public ClanRegistry Clans { get; private set; }
+
     public GameServer GameServer { get; private set; }
 
     public Gateway Gateway { get; private set; }
@@ -229,6 +232,7 @@ public class Host
         Console.WriteLine($"[host] cluster '{_clusterKey}': ผู้เล่น {_contexts.Count} สล็อต โหลดจาก {AppData.CombinePath(basePath)}");
         // รายชื่อที่ถูกแบน — เก็บข้างไฟล์เซฟของ cluster นี้ (คนละ cluster คนละรายชื่อ)
         BanList.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "bans.json"));
+        Clans = ClanRegistry.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "clans.json"));
     }
 
     public void Start(int gamePort, int gatewayPort, string publicHost, string androidBundlesDir, string assetsDir, string dataDir = null)
@@ -237,6 +241,7 @@ public class Host
         // โลกของเกาะตั้งต้น (ไฟล์ 0.world ของต้นฉบับ) ใช้ต่อเป็นเกาะแรกของสารบัญ
         Worlds = new WorldRegistry(_clusterKey, GameServer.World, _worldCtx?.TerrainId);
         GameServer.Worlds = Worlds;
+        GameServer.Clans = Clans;
         // ลงทะเบียนเกาะส่วนตัวของผู้เล่นที่โหลดมาแล้ว ก่อนมีคนเดินทางเข้า
         foreach (Context context in _contexts)
         {
@@ -305,6 +310,15 @@ public class Host
         {
             ok = false;
             Console.WriteLine("[save] ⚠️ เซฟโลกของเกาะไม่สำเร็จ: " + e.Message);
+        }
+        try
+        {
+            if (Clans != null && !Clans.Save()) ok = false;
+        }
+        catch (Exception e)
+        {
+            ok = false;
+            Console.WriteLine("[save] ⚠️ เซฟทะเบียน clan ไม่สำเร็จ: " + e.Message);
         }
         foreach (Context context in _contexts)
         {
