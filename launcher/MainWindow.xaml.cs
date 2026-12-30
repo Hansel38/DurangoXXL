@@ -266,7 +266,7 @@ public partial class MainWindow : Window
                     throw new InvalidOperationException("Connect to an available server before logging in.");
 
                 LauncherAuthResult auth = await service.LoginAccountAsync(
-                    gateway, credentials.AccountIdOrEmail, credentials.Password, token);
+                    gateway, credentials.AccountId, credentials.Email, credentials.Password, token);
                 service.SaveAccountKey(auth.Session.GameAccountKey);
                 service.SavePreferences(new Preferences(gateway, false));
                 authSessions.Save(auth.Session);
@@ -340,7 +340,7 @@ public partial class MainWindow : Window
     }
 
     sealed record RegistrationInput(string AccountId, string Email, string Password);
-    sealed record LoginInput(string AccountIdOrEmail, string Password);
+    sealed record LoginInput(string AccountId, string Email, string Password);
 
     RegistrationInput? ShowRegistrationDialog()
     {
@@ -374,15 +374,18 @@ public partial class MainWindow : Window
     {
         var dialog = CreateAccountDialog("Login", "Sign in to your account", 320);
         var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
+        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
         var panel = (StackPanel)dialog.Content;
-        AddDialogField(panel, "Account ID or email", accountId);
+        AddDialogField(panel, "Account ID", accountId);
+        AddDialogField(panel, "Email", email);
         AddDialogField(panel, "Password", password);
         var buttons = AddDialogButtons(panel, "Login", dialog, () =>
         {
-            if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrEmpty(password.Password))
-                throw new InvalidOperationException("Enter your account ID/email and password.");
-            return new LoginInput(accountId.Text.Trim(), password.Password);
+            if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrWhiteSpace(email.Text) ||
+                string.IsNullOrEmpty(password.Password))
+                throw new InvalidOperationException("Enter your account ID, email, and password.");
+            return new LoginInput(accountId.Text.Trim(), email.Text.Trim(), password.Password);
         });
         bool accepted = dialog.ShowDialog() == true;
         password.Clear();
