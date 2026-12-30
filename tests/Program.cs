@@ -31,6 +31,61 @@ TerrainLoader.TerrainDir = Path.Combine(Durango.Utils.Json.DataDir, "terrains");
 
 RegionCatalog.Load(Path.Combine(Durango.Utils.Json.DataDir, "assets"));
 
+// Centralized launcher-account authentication and stable character ownership.
+string authTempDir = Path.Combine(Path.GetTempPath(), "durango-auth-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(authTempDir);
+string authDatabasePath = Path.Combine(authTempDir, "accounts.sqlite3");
+try
+{
+    const string legacyKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const string accountId = "regression-player";
+    const string email = "regression-player@example.test";
+    const string password = "Durango-Test-Pass-2026!";
+    var authStore = new AccountAuthStore(authDatabasePath);
+    AccountAuthSession registered = authStore.Register(accountId, email, password, legacyKey);
+    Expect(registered.AccountId == accountId && registered.Email == email &&
+           registered.SessionToken.Length == 64 && registered.GameAccountKey.Length == 64,
+        "server registration creates a session and game key without returning a password");
+    Expect(authStore.ResolveOwnerKey(registered.GameAccountKey) == legacyKey,
+        "registered account adopts the existing character owner key");
+    AccountAuthIdentity identity = authStore.FindSession(registered.SessionToken);
+    Expect(identity?.AccountId == accountId && identity.Email == email,
+        "server session token resolves the registered account identity");
+
+    AccountAuthSession loginById = authStore.Login(accountId, password);
+    AccountAuthSession loginByEmail = authStore.Login(email.ToUpperInvariant(), password);
+    Expect(authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey &&
+           authStore.ResolveOwnerKey(loginByEmail.GameAccountKey) == legacyKey,
+        "account ID and email login both recover the same character ownership");
+    Expect(loginById.GameAccountKey != registered.GameAccountKey,
+        "each login receives a separate revocable game access key");
+
+    bool badPasswordRejected = false;
+    try { authStore.Login(accountId, "incorrect-password"); }
+    catch (AccountAuthException e) { badPasswordRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
+    Expect(badPasswordRejected, "server rejects an incorrect account password");
+
+    bool duplicateRejected = false;
+    try { authStore.Register(accountId, "other@example.test", password, null); }
+    catch (AccountAuthException e) { duplicateRejected = e.StatusCode == HttpStatusCode.Conflict; }
+    Expect(duplicateRejected, "server rejects duplicate account IDs");
+
+    Expect(authStore.RevokeSession(registered.SessionToken) &&
+           authStore.FindSession(registered.SessionToken) == null &&
+           authStore.ResolveOwnerKey(registered.GameAccountKey) == null,
+        "logout revokes both launcher session and its game access key");
+    Expect(authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey,
+        "revoking one login does not invalidate another active device session");
+}
+finally
+{
+    foreach (string file in Directory.GetFiles(authTempDir))
+    {
+        try { File.Delete(file); } catch (IOException) { }
+    }
+    Directory.Delete(authTempDir, recursive: true);
+}
+
 // Clan registry persistence and client HTTP DTO shape.
 string clanTempPath = System.IO.Path.Combine(
     System.IO.Path.GetTempPath(), "durango-clans-" + Guid.NewGuid().ToString("N") + ".json");
