@@ -743,6 +743,7 @@ public class WebServer
 			byte[] body = Encoding.UTF8.GetBytes("{\"error\":\"auth_busy\"}");
 			context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
 			context.Response.ContentType = "application/json; charset=utf-8";
+			context.Response.Headers["Cache-Control"] = "no-store";
 			context.Response.ContentLength64 = body.Length;
 			context.Response.OutputStream.Write(body, 0, body.Length);
 		}
