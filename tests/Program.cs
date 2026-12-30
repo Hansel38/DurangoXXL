@@ -28,7 +28,59 @@ Expect(new Durango.Utils.Gettext("untranslated-key", new() { ["th_TH"] = "Thai f
 var personalTemplates = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(Durango.Utils.Json.DataDir, "assets", "constants.json")))["personal_region"]["region_template_ids"].Values<string>().ToArray();
 Expect(personalTemplates.SequenceEqual(Enumerable.Range(1, 5).Select(i => "pe10gr_" + i)), "personal-island choices fit the estate picker and available terrains");
 TerrainLoader.TerrainDir = Path.Combine(Durango.Utils.Json.DataDir, "terrains");
+
 RegionCatalog.Load(Path.Combine(Durango.Utils.Json.DataDir, "assets"));
+
+// Clan registry persistence and client HTTP DTO shape.
+string clanTempPath = System.IO.Path.Combine(
+    System.IO.Path.GetTempPath(), "durango-clans-" + Guid.NewGuid().ToString("N") + ".json");
+try
+{
+    var clanRegistry = ClanRegistry.Load(clanTempPath);
+    var createdClan = clanRegistry.Create("Regression Clan", "regression-founder");
+    createdClan.Members["regression-member"] = ClanRecord.MemberRoleId;
+    createdClan.Appliers.Add("regression-applicant");
+    Expect(clanRegistry.Save(), "clan registry writes through the atomic save path");
+
+    var reloadedClans = ClanRegistry.Load(clanTempPath);
+    var restoredClan = reloadedClans.Find(createdClan.Id);
+    Expect(restoredClan != null && restoredClan.MemberCount == 2 &&
+           restoredClan.Appliers.Contains("regression-applicant"),
+        "clan registry restores members and appliers after reload");
+
+    var clientClanJson = restoredClan.ToClientJson();
+    var memberRows = (Newtonsoft.Json.Linq.JArray)clientClanJson["members"];
+    Expect(memberRows.Count == 2 && memberRows[0] is Newtonsoft.Json.Linq.JArray &&
+           (string)memberRows[0][0] == "regression-founder",
+        "clan HTTP DTO serializes members as [entityId, roleId] pairs");
+    Expect((int)clientClanJson["member_count"] == 2 &&
+           ((Newtonsoft.Json.Linq.JArray)clientClanJson["appliers"])
+               .Any(item => (string)item == "regression-applicant") &&
+           (int)clientClanJson["role_infos"]["2"]["user_type"] == 1,
+        "clan HTTP DTO includes counts, appliers, and the root role schema");
+
+    var memberContext = new PlayerContext();
+    memberContext.Initialize(null);
+    memberContext.PlayerInfo.PlayerEntityId = "regression-member";
+    var applicantContext = new PlayerContext();
+    applicantContext.Initialize(null);
+    applicantContext.PlayerInfo.PlayerEntityId = "regression-applicant";
+    reloadedClans.Reconcile(new[] { memberContext, applicantContext });
+    Expect(memberContext.AppearPlayer.Member.ClanId == restoredClan.Id &&
+           memberContext.AppearPlayer.Member.RoleId == ClanRecord.MemberRoleId,
+        "startup reconciliation restores clan membership into the player save cache");
+    Expect(applicantContext.AppearPlayer.Member.ApplyingClanId == restoredClan.Id,
+        "startup reconciliation restores pending clan application into the player cache");
+
+    Expect(reloadedClans.Search("regression").Count() == 1,
+        "clan search matches names case-insensitively");
+}
+finally
+{
+    if (System.IO.File.Exists(clanTempPath)) System.IO.File.Delete(clanTempPath);
+    if (System.IO.File.Exists(clanTempPath + ".bak")) System.IO.File.Delete(clanTempPath + ".bak");
+}
+
 
 // constants.json → skill contains both numeric limits and the textual
 // research_time_reduce formula. Loading the DTO must retain both kinds of value.

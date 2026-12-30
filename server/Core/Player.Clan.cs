@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Durango.Network;
 using Messages;
 using Shared.Chat;
@@ -6,40 +8,23 @@ using Shared.Chat;
 namespace Durango.Online;
 
 // ═══════════════════════════════════════════════════════════════════════════════════
-//  แคลน (Clan / "부족" = เผ่า) — คำสั่งจัดการเผ่าทั้งชุดที่ฝั่งเกมยิงเข้ามา
+// Clan runtime handlers.
 //
-//  ═══ ทำไมเซิร์ฟนี้ยังมี "เผ่าจริง" ไม่ได้ ═══
-//  ข้อมูลเผ่าของ NEXON **ไม่ได้เดินทางมาทางสาย TCP ของเกมเลย** ตัวเผ่าถูกดึงผ่าน HTTP gateway:
-//    client/ClanSystem.cs:116-140  RequestClanInfo → GET {GatewayUrl}/clans/{id}?detail
-//    client/ClanSystem.cs:155-185  ค้นหาเผ่า        → GET {GatewayUrl}/clans?keyword=...
-//    client/ClanSystem.cs:217-239  RequestPlayerClan → ถาม /clans ด้วย ClanId ของตัวละคร
-//  สาย TCP มีแต่ "คำสั่ง" (สร้าง/เข้า/ออก/เตะ) แล้วฝั่งเกมจะไปโหลดผลลัพธ์จาก gateway ต่อเสมอ
-//  ⇒ server/Core/Gateway.cs ของเราไม่มีเส้น /clans และ PlayerContext ไม่มีที่เก็บเผ่า
-//    ⇒ ต่อให้ตอบ OK ให้ MakeClan/JoinClan ฝั่งเกมก็จะได้เผ่ากลับมาเป็น null อยู่ดี
-//      (client/ClanSystem.cs:263-293 UpdateLocalplayerMember: หาตัวเองในเผ่าไม่เจอ = ล้าง Clan ทิ้ง)
-//    ⇒ ตอบ OK = โกหกผู้เล่น (ขึ้นป้าย "สร้างเผ่าสำเร็จ" ที่ ClanSystem.cs:543 แล้วไม่มีเผ่าจริง)
-//  ⇒ ทุกคำสั่งที่เป็น "การกระทำ" ในไฟล์นี้จึงตอบ Abort พร้อมข้อความ ไม่ใช่เงียบและไม่ใช่ OK
+// HTTP read models are served by Gateway (/clans and /clans/{id}) from the shared
+// ClanRegistry. The registry is persisted once per cluster, not inside WorldContext,
+// because players can belong to the same clan while standing on different islands.
 //
-//  ═══ ฝั่งเกมแปลผลลัพธ์ยังไง (ทั้งสองทางมอง Abort = ล้มเหลว ตรงกัน) ═══
-//    - client/Durango.Network/Packet.cs:90-101  IsSuccess → 1022(Error)/1024(Abort)/3650(TimedOut) = ล้มเหลว
-//    - client/ClanSystem.cs:479-482             HandleResult → สำเร็จ = TypeCode 1231 (OK) เท่านั้น
-//  ⚠️ Abort ต้องมี Text เสมอ — client/GameManager.cs:309-312 DefaultAbortHandler เรียก
-//     LimitText(msg.Text) ทันที ถ้า Text เป็น null ฝั่งเกมแครช (nil → UnpackGettext คืน null)
-//     ตรวจแล้วว่าส่งเป็นสตริงเปล่า ๆ ได้ ไม่ต้องเป็น msgid: client/LocalizeSystem.cs:583-586
-//     รับ UnderlyingType == string ตรง ๆ
+// Implemented TCP actions in this first phase:
+//   create, apply, approve/reject application, leave, kick, rename, edit notice/intro,
+//   and assign an existing role. Role permissions are checked on the server.
 //
-//  ═══ 3 ตัวท้าย (แจ้งเตือน/สมัครช่องแชทเผ่า) มาทาง Radiotower ═══
-//  Gateway /entry ส่ง radiotower_addresses แล้ว (Core/Gateway.cs) โดยชี้มาที่พอร์ตเกมเดียวกัน
-//  GameServer แยก Tune ออกจาก gameplay Auth และผูก RadiotowerSession กับ Player ที่ยืนยันแล้ว
-//  ⇒ ToggleClanNotification · GetClanNotificationEnabled · ResubscribeClanChannel มาถึง
-//     handler ในไฟล์นี้ได้จริง; การล็อกอินล่าสุดยืนยัน [radiotower] Terautentikasi ใน runtime log
-//  เรายังใช้ TCP connection เดียวต่อผู้เล่น ไม่ได้เปิด process/port Radiotower แยกแบบ NEXON
+// Advanced features not yet enabled:
+//   invites, custom role definitions/order, emblems, clan fund donations, clan rewards,
+//   clan research, clan-only chat routing, war and emblem cooldown rules.
 //
-//  ℹ️ ข้อมูลจริงที่มี: server/data/assets/clan.json มีแค่ level_thresholds + level_rewards
-//     (ของฝั่ง client ใช้คำนวณแถบ exp เผ่า — client/ClanSystem.cs:363-383) **ไม่มี** ค่าสร้างเผ่า
-//     ไม่มีคลังเงินเผ่า ไม่มีรายชื่อสมาชิก ⇒ ไม่มีอะไรให้เอามาตอบเป็นข้อมูลจริงได้เลย
-//  ℹ️ ต้นฉบับเซิร์ฟจำลองของ NEXON (nexonSRC/Durango.Offline/Player.cs) ไม่มีคำว่า Clan สักตัว
-//     — ระบบเผ่าเป็นของโหมด Online ล้วน ๆ จึงไม่มีสไตล์ต้นฉบับให้ลอก
+// The client DLL does not specify a clan creation price or capacity policy. Creation is
+// explicitly free in this server build; capacity 20 is a configurable-later server policy,
+// not a value inferred from the original client.
 // ═══════════════════════════════════════════════════════════════════════════════════
 
 public partial class Player
@@ -52,37 +37,161 @@ public partial class Player
 
     private void RegisterClanHandlers()
     {
-        // ── กลุ่มที่ 1: คำสั่งจัดการเผ่า (ทำจริงไม่ได้ → Abort พร้อมข้อความ) ────────────
+        // ── Core clan lifecycle and membership actions ───────────────────────────────────
 
-        // MakeClan (3651) — ปุ่ม "สร้างเผ่า" · client/ClanSystem.cs:535-548
-        // ยิงพร้อม ClanName + Currency แล้ว .On<OK> จะเด้งป้าย "สร้างเผ่า <ชื่อ> แล้ว"
-        // ต่อด้วย .All → HandleResult(ClanSystem.cs:479-482) ปิดหน้าต่างถ้าสำเร็จ
-        // ⇒ ต้องไม่ตอบ OK เด็ดขาด ไม่งั้นป้ายขึ้นแต่เผ่าไม่มีอยู่จริง
+        // MakeClan (3651) — create a persistent cluster-wide record before acknowledging success.
+        // The selected Currency is retained by the protocol, but this server build has no creation fee.
         _connection.Recv(delegate(MakeClan msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังสร้างเผ่าไม่ได้" }, header.Seq);
+            string name = (msg.ClanName ?? string.Empty).Trim();
+            if (_clanRegistry == null) { AbortClan(header.Seq, "ระบบเผ่ายังไม่พร้อมใช้งาน"); return; }
+            if (!string.IsNullOrEmpty(CurrentMember.ClanId) || !string.IsNullOrEmpty(CurrentMember.ApplyingClanId))
+            { AbortClan(header.Seq, "คุณเป็นสมาชิกหรือกำลังสมัครเข้าเผ่าอยู่แล้ว"); return; }
+            if (name.Length == 0 || name.Length > 32 || name.Any(char.IsControl))
+            { AbortClan(header.Seq, "ชื่อเผ่าต้องมีความยาว 1–32 ตัวอักษร"); return; }
+            if (_clanRegistry.FindByName(name) != null)
+            { AbortClan(header.Seq, "มีเผ่าชื่อนี้อยู่แล้ว"); return; }
+
+            ClanRecord clan;
+            try { clan = _clanRegistry.Create(name, EntityId); }
+            catch (Exception e)
+            {
+                Console.WriteLine("[clan] create failed: " + e.Message);
+                AbortClan(header.Seq, "ไม่สามารถสร้างเผ่าได้");
+                return;
+            }
+            if (!SaveClanRegistry())
+            {
+                _clanRegistry.Remove(clan.Id);
+                AbortClan(header.Seq, "บันทึกข้อมูลเผ่าไม่สำเร็จ");
+                return;
+            }
+
+            // The client DLL exposes the selected currency but does not define a server-side price.
+            // This first implementation deliberately treats creation as free.
+            SetClanMember(_context, clan.Id, clan.Name, ClanRecord.LeaderRoleId, string.Empty);
+            NotifyCurrentClanMemberChanged();
+            Send(new OK(), header.Seq);
         });
 
         // JoinClan (3655) — ขอเข้าเผ่า (จากหน้าค้นหาเผ่า) · client/ClanSystem.cs:484-496
         // .On<OK> เด้งป้าย "ยื่นใบสมัครแล้ว" · .All → HandleResult
         _connection.Recv(delegate(JoinClan msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังสมัครเข้าเผ่าไม่ได้" }, header.Seq);
+            ClanRecord clan = _clanRegistry?.Find(msg.ClanId);
+            Member member = CurrentMember;
+            if (clan == null) { AbortClan(header.Seq, "ไม่พบเผ่าที่เลือก"); return; }
+            if (!string.IsNullOrEmpty(member.ClanId) || !string.IsNullOrEmpty(member.ApplyingClanId))
+            { AbortClan(header.Seq, "คุณเป็นสมาชิกหรือกำลังสมัครเข้าเผ่าอยู่แล้ว"); return; }
+            if (clan.MemberCount >= clan.Capacity) { AbortClan(header.Seq, "เผ่านี้มีสมาชิกเต็มแล้ว"); return; }
+            if (clan.Members.ContainsKey(EntityId) || clan.Appliers.Contains(EntityId, StringComparer.Ordinal))
+            { AbortClan(header.Seq, "คุณได้สมัครเข้าเผ่านี้ไปแล้ว"); return; }
+
+            clan.Appliers.Add(EntityId);
+            if (!SaveClanRegistry())
+            {
+                clan.Appliers.Remove(EntityId);
+                AbortClan(header.Seq, "บันทึกใบสมัครไม่สำเร็จ");
+                return;
+            }
+            SetClanMember(_context, string.Empty, string.Empty, -1, clan.Id);
+            NotifyCurrentClanMemberChanged();
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
-        // LeaveClan (3652) — ออกจากเผ่า · client/ClanSystem.cs:558-576
-        // ฝั่งเกมกันไว้ชั้นหนึ่งแล้ว (PlayerClan == null → ไม่ยิง) ⇒ ที่มาถึงตรงนี้แปลว่า
-        // ฝั่งเกมคิดว่ามีเผ่าอยู่ แต่ฝั่งเราไม่มีที่เก็บ ⇒ บอกตรง ๆ ว่าทำให้ไม่ได้
+        // LeaveClan (3652) — members may leave; a departing leader hands leadership to
+        // the highest-grade remaining member, with a deterministic entity-id tie-break.
         _connection.Recv(delegate(LeaveClan msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังออกจากเผ่าไม่ได้" }, header.Seq);
+            ClanRecord clan = _clanRegistry?.Find(CurrentMember.ClanId);
+            if (clan == null || (!string.IsNullOrEmpty(msg.ClanId) && msg.ClanId != clan.Id) ||
+                !clan.Members.TryGetValue(EntityId, out int currentRole))
+            { AbortClan(header.Seq, "คุณไม่ได้เป็นสมาชิกของเผ่านี้"); return; }
+
+            var oldMembers = new Dictionary<string, int>(clan.Members, StringComparer.Ordinal);
+            var oldAppliers = new List<string>(clan.Appliers);
+            clan.Members.Remove(EntityId);
+            PlayerContext newLeaderContext = null;
+            string newLeaderId = null;
+            if (currentRole == ClanRecord.LeaderRoleId && clan.Members.Count > 0)
+            {
+                newLeaderId = clan.Members
+                    .OrderByDescending(pair => clan.RoleInfos.TryGetValue(pair.Value, out ClanRoleRecord role) ? role.Grade : -1)
+                    .ThenBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => pair.Key).First();
+                newLeaderContext = _resolvePlayerContext?.Invoke(newLeaderId);
+                if (newLeaderContext == null)
+                {
+                    clan.Members.Clear();
+                    foreach (var pair in oldMembers) clan.Members[pair.Key] = pair.Value;
+                    AbortClan(header.Seq, "ไม่สามารถโอนตำแหน่งหัวหน้าให้สมาชิกคนอื่นได้");
+                    return;
+                }
+                clan.Members[newLeaderId] = ClanRecord.LeaderRoleId;
+            }
+
+            bool deleted = clan.Members.Count == 0;
+            string[] disbandedApplicants = deleted ? clan.Appliers.ToArray() : Array.Empty<string>();
+            if (deleted)
+            {
+                _clanRegistry.Remove(clan.Id);
+                clan.Appliers.Clear();
+            }
+            if (!SaveClanRegistry())
+            {
+                if (deleted)
+                {
+                    _clanRegistry.Clans[clan.Id] = clan;
+                    clan.Appliers.Clear();
+                    clan.Appliers.AddRange(oldAppliers);
+                }
+                clan.Members.Clear();
+                foreach (var pair in oldMembers) clan.Members[pair.Key] = pair.Value;
+                AbortClan(header.Seq, "บันทึกการออกจากเผ่าไม่สำเร็จ");
+                return;
+            }
+
+            if (newLeaderContext != null)
+            {
+                SetClanMember(newLeaderContext, clan.Id, clan.Name, ClanRecord.LeaderRoleId, string.Empty);
+                PersistAndNotifyClanMember(newLeaderContext);
+            }
+            SetClanMember(_context, string.Empty, string.Empty, -1, string.Empty);
+            NotifyCurrentClanMemberChanged();
+            foreach (string applicantId in disbandedApplicants)
+            {
+                PlayerContext applicant = _resolvePlayerContext?.Invoke(applicantId);
+                if (applicant == null) continue;
+                SetClanMember(applicant, string.Empty, string.Empty, -1, string.Empty);
+                PersistAndNotifyClanMember(applicant);
+            }
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // RenameClan (36510) — เปลี่ยนชื่อเผ่า · client/ClanSystem.cs:453-465
         // .All → ถ้าสำเร็จเรียก RefreshPlayerClan() ไปโหลดเผ่าใหม่จาก gateway
         _connection.Recv(delegate(RenameClan msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังเปลี่ยนชื่อเผ่าไม่ได้" }, header.Seq);
+            ClanRecord clan = CurrentClan;
+            string name = (msg.ClanName ?? string.Empty).Trim();
+            if (clan == null || !HasClanPermission(clan, ClanRecord.PermissionEditClanInfo))
+            { AbortClan(header.Seq, "คุณไม่มีสิทธิ์เปลี่ยนชื่อเผ่า"); return; }
+            if (name.Length == 0 || name.Length > 32 || name.Any(char.IsControl) ||
+                _clanRegistry.FindByName(name, clan.Id) != null)
+            { AbortClan(header.Seq, "ชื่อเผ่าไม่ถูกต้องหรือมีผู้ใช้ชื่อนี้แล้ว"); return; }
+
+            string oldName = clan.Name;
+            clan.Name = name;
+            if (!SaveClanRegistry())
+            {
+                clan.Name = oldName;
+                AbortClan(header.Seq, "บันทึกชื่อเผ่าไม่สำเร็จ");
+                return;
+            }
+            UpdateClanNameOnMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // SetClanInfo (3699) — ป้ายประกาศ (Notice) + คำแนะนำเผ่า (Intro)
@@ -91,7 +200,23 @@ public partial class Player
         // .All → onResult(false) จะคาโหมดแก้ไขไว้ให้ผู้เล่นเห็นว่าไม่ได้บันทึก — ถูกต้องแล้ว
         _connection.Recv(delegate(SetClanInfo msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังบันทึกป้ายประกาศเผ่าไม่ได้" }, header.Seq);
+            ClanRecord clan = CurrentClan;
+            if (clan == null || !HasClanPermission(clan, ClanRecord.PermissionEditClanInfo))
+            { AbortClan(header.Seq, "คุณไม่มีสิทธิ์แก้ไขข้อมูลเผ่า"); return; }
+
+            string oldNotice = clan.Notice;
+            string oldIntro = clan.Intro;
+            clan.Notice = msg.Notice ?? string.Empty;
+            clan.Intro = msg.Intro ?? string.Empty;
+            if (!SaveClanRegistry())
+            {
+                clan.Notice = oldNotice;
+                clan.Intro = oldIntro;
+                AbortClan(header.Seq, "บันทึกข้อมูลเผ่าไม่สำเร็จ");
+                return;
+            }
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // SetClanEmblem (3695) — ตราเผ่า (ส่งมาเป็น byte[]) · client/ClanSystem.cs:520-533
@@ -105,14 +230,55 @@ public partial class Player
         // KickClanMember (3661) — เตะสมาชิกออกจากเผ่า · client/ClanSystem.cs:578-590
         _connection.Recv(delegate(KickClanMember msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังจัดการสมาชิกเผ่าไม่ได้" }, header.Seq);
+            ClanRecord clan = CurrentClan;
+            if (clan == null || !HasClanPermission(clan, ClanRecord.PermissionApproveMember) ||
+                !clan.Members.TryGetValue(msg.EntityId ?? string.Empty, out int targetRole))
+            { AbortClan(header.Seq, "ไม่พบสมาชิกหรือคุณไม่มีสิทธิ์จัดการสมาชิก"); return; }
+            if (msg.EntityId == EntityId || !CanManageRole(clan, targetRole))
+            { AbortClan(header.Seq, "ไม่สามารถเตะสมาชิกที่มีตำแหน่งเท่ากันหรือสูงกว่าได้"); return; }
+
+            PlayerContext target = _resolvePlayerContext?.Invoke(msg.EntityId);
+            if (target == null) { AbortClan(header.Seq, "ไม่พบข้อมูลตัวละครของสมาชิก"); return; }
+            clan.Members.Remove(msg.EntityId);
+            if (!SaveClanRegistry())
+            {
+                clan.Members[msg.EntityId] = targetRole;
+                AbortClan(header.Seq, "บันทึกการเปลี่ยนสมาชิกไม่สำเร็จ");
+                return;
+            }
+            SetClanMember(target, string.Empty, string.Empty, -1, string.Empty);
+            PersistAndNotifyClanMember(target);
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // SetClanMemberRole (3662) — ย้ายตำแหน่งสมาชิก · client/ClanSystem.cs:678-692
         // (TargetId + RoleId) รอ .On<OK> แล้วค่อย RefreshPlayerClan
         _connection.Recv(delegate(SetClanMemberRole msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังเปลี่ยนตำแหน่งสมาชิกไม่ได้" }, header.Seq);
+            ClanRecord clan = CurrentClan;
+            string targetId = msg.TargetId ?? string.Empty;
+            if (clan == null || !HasClanPermission(clan, ClanRecord.PermissionPromoteMember) ||
+                !clan.Members.TryGetValue(targetId, out int oldRole) ||
+                !clan.RoleInfos.TryGetValue(msg.RoleId, out ClanRoleRecord newRole))
+            { AbortClan(header.Seq, "ไม่พบสมาชิกหรือตำแหน่งที่เลือก"); return; }
+            if (targetId == EntityId || !CanManageRole(clan, oldRole) ||
+                newRole.UserType == 1 || newRole.Grade >= CurrentRoleGrade(clan))
+            { AbortClan(header.Seq, "ไม่สามารถกำหนดตำแหน่งที่เท่ากันหรือสูงกว่าได้"); return; }
+            PlayerContext target = _resolvePlayerContext?.Invoke(targetId);
+            if (target == null) { AbortClan(header.Seq, "ไม่พบข้อมูลตัวละครของสมาชิก"); return; }
+
+            clan.Members[targetId] = msg.RoleId;
+            if (!SaveClanRegistry())
+            {
+                clan.Members[targetId] = oldRole;
+                AbortClan(header.Seq, "บันทึกตำแหน่งสมาชิกไม่สำเร็จ");
+                return;
+            }
+            SetClanMember(target, clan.Id, clan.Name, msg.RoleId, string.Empty);
+            PersistAndNotifyClanMember(target);
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // ── กลุ่มที่ 1ข: จัดการ "ตำแหน่ง" (role) ในเผ่า — หน้าต่างตั้งค่าตำแหน่ง ────────────
@@ -169,13 +335,55 @@ public partial class Player
         // .All เรียก RefreshPlayerClan() ทุกกรณี (ไม่สนสำเร็จหรือไม่) ⇒ ตอบ Abort ปลอดภัย
         _connection.Recv(delegate(ApproveClanApplier msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังรับสมาชิกใหม่ไม่ได้" }, header.Seq);
+            ClanRecord clan = CurrentClan;
+            string targetId = msg.EntityId ?? string.Empty;
+            if (clan == null || !HasClanPermission(clan, ClanRecord.PermissionApproveMember) ||
+                !clan.Appliers.Contains(targetId, StringComparer.Ordinal))
+            { AbortClan(header.Seq, "ไม่พบใบสมัครหรือคุณไม่มีสิทธิ์อนุมัติ"); return; }
+            if (clan.MemberCount >= clan.Capacity || clan.Members.ContainsKey(targetId))
+            { AbortClan(header.Seq, "เผ่าเต็มแล้วหรือผู้สมัครเป็นสมาชิกอยู่แล้ว"); return; }
+            PlayerContext target = _resolvePlayerContext?.Invoke(targetId);
+            if (target == null) { AbortClan(header.Seq, "ไม่พบข้อมูลตัวละครของผู้สมัคร"); return; }
+            if (!string.IsNullOrEmpty(target.AppearPlayer.Member.ClanId))
+            { AbortClan(header.Seq, "ผู้สมัครเป็นสมาชิกของเผ่าอื่นอยู่แล้ว"); return; }
+
+            clan.Appliers.Remove(targetId);
+            clan.Members[targetId] = ClanRecord.MemberRoleId;
+            if (!SaveClanRegistry())
+            {
+                clan.Members.Remove(targetId);
+                clan.Appliers.Add(targetId);
+                AbortClan(header.Seq, "บันทึกการอนุมัติไม่สำเร็จ");
+                return;
+            }
+            SetClanMember(target, clan.Id, clan.Name, ClanRecord.MemberRoleId, string.Empty);
+            PersistAndNotifyClanMember(target);
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // DropClanApplier (3659) — ปฏิเสธใบสมัครเข้าเผ่า · client/ClanSystem.cs:509-518
         _connection.Recv(delegate(DropClanApplier msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังจัดการใบสมัครไม่ได้" }, header.Seq);
+            ClanRecord clan = CurrentClan;
+            string targetId = msg.EntityId ?? string.Empty;
+            if (clan == null || !HasClanPermission(clan, ClanRecord.PermissionApproveMember) ||
+                !clan.Appliers.Remove(targetId))
+            { AbortClan(header.Seq, "ไม่พบใบสมัครหรือคุณไม่มีสิทธิ์จัดการใบสมัคร"); return; }
+            if (!SaveClanRegistry())
+            {
+                clan.Appliers.Add(targetId);
+                AbortClan(header.Seq, "บันทึกการปฏิเสธใบสมัครไม่สำเร็จ");
+                return;
+            }
+            PlayerContext target = _resolvePlayerContext?.Invoke(targetId);
+            if (target != null)
+            {
+                SetClanMember(target, string.Empty, string.Empty, -1, string.Empty);
+                PersistAndNotifyClanMember(target);
+            }
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // CancelClanJoinRequest (1923487521) — ผู้เล่นถอนใบสมัครที่ยื่นค้างไว้เอง
@@ -183,7 +391,19 @@ public partial class Player
         // ⚠️ ยิงได้ก็ต่อเมื่อ WaitingClan ไม่ว่าง ซึ่งของเราไม่มีทางเกิด (ไม่มีเส้น /clans)
         _connection.Recv(delegate(CancelClanJoinRequest msg, PacketHeader header)
         {
-            Send(new Abort { Text = "เซิร์ฟเวอร์นี้ยังไม่เปิดระบบเผ่า จึงยังยกเลิกใบสมัครไม่ได้" }, header.Seq);
+            ClanRecord clan = _clanRegistry?.Find(CurrentMember.ApplyingClanId);
+            if (clan == null || !clan.Appliers.Remove(EntityId))
+            { AbortClan(header.Seq, "ไม่พบใบสมัครที่ต้องการยกเลิก"); return; }
+            if (!SaveClanRegistry())
+            {
+                clan.Appliers.Add(EntityId);
+                AbortClan(header.Seq, "บันทึกการยกเลิกใบสมัครไม่สำเร็จ");
+                return;
+            }
+            SetClanMember(_context, string.Empty, string.Empty, -1, string.Empty);
+            NotifyCurrentClanMemberChanged();
+            NotifyClanMembers(clan);
+            Send(new OK(), header.Seq);
         });
 
         // ── กลุ่มที่ 2: คลังเงินเผ่า ──────────────────────────────────────────────────
@@ -198,6 +418,12 @@ public partial class Player
         //    ⇒ ส่ง _Costs = null ได้ ตัว Pack แปลงเป็น map ขนาด 0 ให้ (Messages/Costs.cs:23-27)
         // หมายเหตุ: ClanSystem.GetClanFund ยิงเฉพาะตอน PlayerClan != null ⇒ ในทางปฏิบัติ
         //           ยังมาไม่ถึงจนกว่าจะมีเผ่าจริง แต่ลงทะเบียนไว้ให้ครบชนิด
+        // Creation is free in this server build, so the matching cost query returns an empty Costs map.
+        _connection.Recv(delegate(GetClanCreationCosts msg, PacketHeader header)
+        {
+            Send(new Costs(), header.Seq);
+        });
+
         _connection.Recv(delegate(GetClanFund msg, PacketHeader header)
         {
             Send(new Costs(), header.Seq);
@@ -291,5 +517,106 @@ public partial class Player
         _connection.Recv(delegate(ResubscribeClanChannel msg, PacketHeader header)
         {
         });
+    }
+
+    private Member CurrentMember => _context.AppearPlayer.Member;
+
+    private ClanRecord CurrentClan => _clanRegistry?.Find(CurrentMember.ClanId);
+
+    private int CurrentRoleGrade(ClanRecord clan)
+    {
+        if (clan == null || !clan.Members.TryGetValue(EntityId, out int roleId) ||
+            !clan.RoleInfos.TryGetValue(roleId, out ClanRoleRecord role))
+            return -1;
+        return role.Grade;
+    }
+
+    private bool HasClanPermission(ClanRecord clan, int permission)
+    {
+        if (clan == null || !clan.Members.TryGetValue(EntityId, out int roleId) ||
+            !clan.RoleInfos.TryGetValue(roleId, out ClanRoleRecord role))
+            return false;
+        return role.UserType == 1 || (role.Permissions & permission) == permission;
+    }
+
+    private bool CanManageRole(ClanRecord clan, int targetRoleId)
+    {
+        if (clan == null || !clan.RoleInfos.TryGetValue(targetRoleId, out ClanRoleRecord targetRole))
+            return false;
+        return CurrentRoleGrade(clan) > targetRole.Grade;
+    }
+
+    private bool SaveClanRegistry()
+    {
+        if (_clanRegistry == null) return false;
+        try { return _clanRegistry.Save(); }
+        catch (Exception e)
+        {
+            Console.WriteLine("[clan] save failed: " + e.Message);
+            return false;
+        }
+    }
+
+    private void AbortClan(uint seq, string message)
+    {
+        Send(new Abort { Text = message ?? string.Empty }, seq);
+    }
+
+    private static void SetClanMember(PlayerContext context, string clanId, string clanName,
+        int roleId, string applyingClanId)
+    {
+        if (context == null) return;
+        AppearPlayer appear = context.AppearPlayer;
+        Member member = appear.Member;
+        member.EntityId = context.EntityId;
+        member.ClanId = clanId ?? string.Empty;
+        member.ClanName = clanName ?? string.Empty;
+        member.RoleId = roleId;
+        member.ApplyingClanId = applyingClanId ?? string.Empty;
+        appear.Member = member;
+        context.AppearPlayer = appear;
+    }
+
+    private void NotifyCurrentClanMemberChanged()
+    {
+        OnContextChanged();
+        Send(CurrentMember);
+        Send(new ClanInfoUpdated());
+    }
+
+    private void PersistAndNotifyClanMember(PlayerContext context)
+    {
+        if (context == null) return;
+        try
+        {
+            context.Save();
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[clan] player member save failed: " + e.Message);
+        }
+        _notifyPlayerMember?.Invoke(context.EntityId, context.AppearPlayer.Member);
+    }
+
+    private void NotifyClanMembers(ClanRecord clan)
+    {
+        if (clan == null || _notifyPlayerMember == null) return;
+        foreach (string entityId in clan.Members.Keys.Concat(clan.Appliers).Distinct(StringComparer.Ordinal))
+        {
+            PlayerContext context = _resolvePlayerContext?.Invoke(entityId);
+            if (context != null)
+                _notifyPlayerMember(entityId, context.AppearPlayer.Member);
+        }
+    }
+
+    private void UpdateClanNameOnMembers(ClanRecord clan)
+    {
+        foreach (string entityId in clan.Members.Keys)
+        {
+            PlayerContext context = _resolvePlayerContext?.Invoke(entityId);
+            if (context == null) continue;
+            SetClanMember(context, clan.Id, clan.Name, clan.Members[entityId], string.Empty);
+            PersistAndNotifyClanMember(context);
+        }
     }
 }

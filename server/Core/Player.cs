@@ -35,6 +35,12 @@ public partial class Player
 
     private readonly PlayerContext _context;
 
+    private readonly ClanRegistry _clanRegistry;
+
+    private readonly Func<string, PlayerContext> _resolvePlayerContext;
+
+    private readonly Action<string, Member> _notifyPlayerMember;
+
     private int _centerX;
 
     private int _centerY;
@@ -62,12 +68,17 @@ public partial class Player
 
     public event Action ContextChanged;
 
-    public Player(string entityId, Connection connection, World world, PlayerContext context, bool isLocalPlayer)
+    public Player(string entityId, Connection connection, World world, PlayerContext context, bool isLocalPlayer,
+        ClanRegistry clanRegistry = null, Func<string, PlayerContext> resolvePlayerContext = null,
+        Action<string, Member> notifyPlayerMember = null)
     {
         EntityId = entityId;
         _connection = connection;
         _world = world;
         _context = context;
+        _clanRegistry = clanRegistry;
+        _resolvePlayerContext = resolvePlayerContext;
+        _notifyPlayerMember = notifyPlayerMember;
         IsLocalPlayer = isLocalPlayer;
         if (_context.AppearPlayer.Move.Movements == null || !IsLocalPlayer)
         {

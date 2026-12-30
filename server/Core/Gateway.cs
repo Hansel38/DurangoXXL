@@ -934,6 +934,49 @@ public class Gateway
 
     private WebServer.RouteFunction UnhandledUrl(string url)
     {
+        // Clan data is cluster-wide (not tied to the island/world currently being visited).
+        // The client consumes ClanJson and ClanJsonContainer from these HTTP endpoints.
+        string pathOnly = (url ?? string.Empty).Split('?')[0];
+        if (string.Equals(pathOnly, "/clans", StringComparison.OrdinalIgnoreCase))
+        {
+            return (HttpListenerRequest request, Dictionary<string, string> _) =>
+            {
+                if (!string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                    return new WebServer.NotFountResponse();
+
+                string keyword = request.QueryString["keyword"];
+                var clanArray = new JArray();
+                if (_host.Clans != null)
+                {
+                    foreach (ClanRecord clan in _host.Clans.Search(keyword))
+                        clanArray.Add(clan.ToClientJson());
+                }
+                return new WebServer.JsonResponse(new JObject
+                {
+                    ["clans"] = clanArray
+                }.ToString());
+            };
+        }
+
+        const string clanPrefix = "/clans/";
+        if (pathOnly.StartsWith(clanPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string clanId = Uri.UnescapeDataString(pathOnly.Substring(clanPrefix.Length));
+            if (!string.IsNullOrWhiteSpace(clanId) && clanId.IndexOf('/') < 0)
+            {
+                return (HttpListenerRequest request, Dictionary<string, string> _) =>
+                {
+                    if (!string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                        return new WebServer.NotFountResponse();
+
+                    ClanRecord clan = _host.Clans?.Find(clanId);
+                    return clan == null
+                        ? new WebServer.JsonResponse("{}", HttpStatusCode.NotFound)
+                        : new WebServer.JsonResponse(clan.ToClientJson().ToString());
+                };
+            }
+        }
+
         // ชื่อ/หน้าตาตัวละคร — EstateOwnerWidget กับป็อปอัปอื่นยิง GET /players/<entityId>
         // (client/PlayerInfoManager.cs RequestFunc) ถ้าไม่มีเส้นนี้ชื่อเจ้าของที่ดินไม่ขึ้น
         if (url.StartsWith("/players/", StringComparison.OrdinalIgnoreCase))
