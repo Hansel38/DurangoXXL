@@ -346,13 +346,13 @@ public partial class MainWindow : Window
     {
         var dialog = CreateAccountDialog("Register", "Create your Durango account", 440);
         var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
-        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
+        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var confirmPassword = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
         var panel = (StackPanel)dialog.Content;
         AddDialogField(panel, "Account ID", accountId);
-        AddDialogField(panel, "Email", email);
         AddDialogField(panel, "Password (8–128 characters)", password);
+        AddDialogField(panel, "Email", email);
         AddDialogField(panel, "Confirm password", confirmPassword);
         var buttons = AddDialogButtons(panel, "Register", dialog, () =>
         {
@@ -374,12 +374,12 @@ public partial class MainWindow : Window
     {
         var dialog = CreateAccountDialog("Login", "Sign in to your account", 370);
         var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
-        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
+        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var panel = (StackPanel)dialog.Content;
         AddDialogField(panel, "Account ID", accountId);
-        AddDialogField(panel, "Email", email);
         AddDialogField(panel, "Password", password);
+        AddDialogField(panel, "Email", email);
         var buttons = AddDialogButtons(panel, "Login", dialog, () =>
         {
             if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrWhiteSpace(email.Text) ||
