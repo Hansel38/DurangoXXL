@@ -72,7 +72,7 @@ public partial class Player
             // The client DLL exposes the selected currency but does not define a server-side price.
             // This first implementation deliberately treats creation as free.
             SetClanMember(_context, clan.Id, clan.Name, ClanRecord.LeaderRoleId, string.Empty);
-            OnContextChanged();
+            NotifyCurrentClanMemberChanged();
             Send(new OK(), header.Seq);
         });
 
@@ -97,7 +97,8 @@ public partial class Player
                 return;
             }
             SetClanMember(_context, string.Empty, string.Empty, -1, clan.Id);
-            OnContextChanged();
+            NotifyCurrentClanMemberChanged();
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -146,10 +147,11 @@ public partial class Player
             if (newLeaderContext != null)
             {
                 SetClanMember(newLeaderContext, clan.Id, clan.Name, ClanRecord.LeaderRoleId, string.Empty);
-                newLeaderContext.Save();
+                PersistAndNotifyClanMember(newLeaderContext);
             }
             SetClanMember(_context, string.Empty, string.Empty, -1, string.Empty);
-            OnContextChanged();
+            NotifyCurrentClanMemberChanged();
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -198,6 +200,7 @@ public partial class Player
                 AbortClan(header.Seq, "บันทึกข้อมูลเผ่าไม่สำเร็จ");
                 return;
             }
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -229,7 +232,8 @@ public partial class Player
                 return;
             }
             SetClanMember(target, string.Empty, string.Empty, -1, string.Empty);
-            target.Save();
+            PersistAndNotifyClanMember(target);
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -257,7 +261,8 @@ public partial class Player
                 return;
             }
             SetClanMember(target, clan.Id, clan.Name, msg.RoleId, string.Empty);
-            target.Save();
+            PersistAndNotifyClanMember(target);
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -337,7 +342,8 @@ public partial class Player
                 return;
             }
             SetClanMember(target, clan.Id, clan.Name, ClanRecord.MemberRoleId, string.Empty);
-            target.Save();
+            PersistAndNotifyClanMember(target);
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -359,8 +365,9 @@ public partial class Player
             if (target != null)
             {
                 SetClanMember(target, string.Empty, string.Empty, -1, string.Empty);
-                target.Save();
+                PersistAndNotifyClanMember(target);
             }
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -379,7 +386,8 @@ public partial class Player
                 return;
             }
             SetClanMember(_context, string.Empty, string.Empty, -1, string.Empty);
-            OnContextChanged();
+            NotifyCurrentClanMemberChanged();
+            NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
 
@@ -554,6 +562,31 @@ public partial class Player
         context.AppearPlayer = appear;
     }
 
+    private void NotifyCurrentClanMemberChanged()
+    {
+        OnContextChanged();
+        Send(CurrentMember);
+        Send(new ClanInfoUpdated());
+    }
+
+    private void PersistAndNotifyClanMember(PlayerContext context)
+    {
+        if (context == null) return;
+        context.Save();
+        _notifyPlayerMember?.Invoke(context.EntityId, context.AppearPlayer.Member);
+    }
+
+    private void NotifyClanMembers(ClanRecord clan)
+    {
+        if (clan == null || _notifyPlayerMember == null) return;
+        foreach (string entityId in clan.Members.Keys.Concat(clan.Appliers).Distinct(StringComparer.Ordinal))
+        {
+            PlayerContext context = _resolvePlayerContext?.Invoke(entityId);
+            if (context != null)
+                _notifyPlayerMember(entityId, context.AppearPlayer.Member);
+        }
+    }
+
     private void UpdateClanNameOnMembers(ClanRecord clan)
     {
         foreach (string entityId in clan.Members.Keys)
@@ -561,7 +594,7 @@ public partial class Player
             PlayerContext context = _resolvePlayerContext?.Invoke(entityId);
             if (context == null) continue;
             SetClanMember(context, clan.Id, clan.Name, clan.Members[entityId], string.Empty);
-            context.Save();
+            PersistAndNotifyClanMember(context);
         }
     }
 }
