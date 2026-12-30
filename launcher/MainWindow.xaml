@@ -87,13 +87,13 @@
     <!-- Main hero panel. -->
     <Border Grid.Row="1" CornerRadius="24" ClipToBounds="True" Margin="0,0,0,14">
       <Grid>
-        <Border.Background>
+        <Grid.Background>
           <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
             <GradientStop Color="#DBE8FF" Offset="0"/>
             <GradientStop Color="#E9E4F8" Offset="0.56"/>
             <GradientStop Color="#F3DDF1" Offset="1"/>
           </LinearGradientBrush>
-        </Border.Background>
+        </Grid.Background>
         <Canvas HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="600" IsHitTestVisible="False" Opacity="0.94">
           <Ellipse Width="190" Height="190" Fill="#FFF0C5" Canvas.Left="330" Canvas.Top="48" Opacity="0.9"/>
           <Path Fill="#B9C7E8" Data="M0,420 L115,255 205,347 345,175 470,310 600,220 600,620 0,620 Z"/>
