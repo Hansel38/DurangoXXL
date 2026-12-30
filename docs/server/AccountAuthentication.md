@@ -55,3 +55,5 @@ Plain HTTP is allowed only for loopback development/testing (for example, `http:
 For public hosting, put a TLS reverse proxy such as Caddy in front of the server's HTTP gateway on the same machine. Expose HTTPS publicly; restrict direct access to the backend HTTP gateway to localhost/the proxy. Configure the launcher gateway as the HTTPS URL so the Durango client also uses HTTPS for its gateway requests. The gameplay TCP port remains a separate service and must be exposed according to the server's network configuration.
 
 Email verification and password-reset flows are not part of this first account-authentication implementation.
+
+The Windows GitHub Actions workflow `account-auth-ci.yml` builds the server, regression project, and WPF launcher, then runs both regression suites.
