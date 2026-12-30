@@ -24,7 +24,7 @@ The Overview page includes local account profiles:
 - **Create profile** generates a new random 256-bit account key. The server creates that identity's character slot the first time the game connects and a character is created.
 - **Login / switch** selects a saved profile and writes its `account=` key to `game/offserver.txt`.
 - **Logout** clears the configured key and signed-in selection. It does not delete server characters, saves, clans, or the saved profile.
-- Close Durango before switching or logging out. The client reads the account key during startup, and one installed game folder has one active `offserver.txt` value.
+- Close Durango before switching or logging out. The client reads the account key during startup, and one installed game folder has one active `offserver.txt` value. If your existing client lives outside the repository, you can point the launcher at its parent directory with `ProjectDoorango.exe --root "E:\\Durango\\Resource"` (the launcher expects the client at `<root>\\game`). Set the Gateway to your running server, for example `http://127.0.0.1:8190`, and choose **Use server**; the launcher does not need to own that server.
 
 The profile vault is stored at `%LOCALAPPDATA%\\ProjectDoorango\\account-profiles.v1.dat` and encrypted with Windows DPAPI for the current Windows user. It cannot automatically be decrypted by a different Windows user or on another PC. The active key is also written in plain text to `game/offserver.txt` because the game client must read it; keep the game folder private and do not share that file.
 
