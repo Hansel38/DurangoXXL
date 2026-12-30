@@ -69,7 +69,7 @@ The same preparation guide is under **Settings → Host through Playit**. Server
 - **Launcher update:** close the launcher, download the latest EXE, and replace it in the same folder. Launcher self-update is not yet implemented.
 - **Game update:** open **Downloads**, choose **Check for updates**, then **Install / repair**. Existing client files are backed up; connection/account settings are preserved. Downloads currently use full archives.
 - **Saved progress:** saves belong to the server you play on. Keep local `AppData*` folders when moving or reinstalling a local server. Saves are excluded from GitHub.
-- **Account:** `game/offserver.txt` stores the connection and optional `account=` key. Set the same key before first play on another PC to use the same identity on the same server; this does not transfer a locally hosted world.
+- **Account:** the launcher Overview page supports local account profiles. Each profile has a unique `account=` key stored in `game/offserver.txt`; create a profile for a new server identity, then use Login / switch while the game is closed. Logout clears the active key without deleting server characters. The profile vault is DPAPI-encrypted for the current Windows user. These are account-key profiles, not username/password accounts; see [launcher/README.md](launcher/README.md#account-profiles).
 - **Cannot connect:** check the address and port, confirm the host is online, and open **Troubleshooting** for launcher/server logs. **Settings → Player log** opens the game log.
 - Existing server folders are preserved. The bundled runtime remains version 0.1.0; future server-code updates require a new runtime release.
 
