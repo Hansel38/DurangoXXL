@@ -23,6 +23,9 @@ __pycache__/
 *.suo
 /server/data/whitelist.txt
 /server/data/banlist.txt
+/server/data/auth/
+/server/data/*.sqlite
+/server/data/*.sqlite-*
 
 # Runtime logs
 *.log
