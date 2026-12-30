@@ -1090,17 +1090,45 @@ public class Gateway
 
     private string RootUrl(HttpListenerRequest request)
     {
+        string scheme = request?.IsSecureConnection == true ? "https" : "http";
+        IPAddress remote = request?.RemoteEndPoint?.Address;
+        bool trustedLocalProxy = remote != null && IPAddress.IsLoopback(remote);
+
+        // Only trust forwarded origin headers when the TCP peer is loopback. This supports
+        // a same-machine TLS reverse proxy without allowing arbitrary Internet clients
+        // to rewrite URLs returned by /knock.
+        if (trustedLocalProxy)
+        {
+            string forwardedProto = request.Headers["X-Forwarded-Proto"]?.Split(',')[0].Trim();
+            if (string.Equals(forwardedProto, "https", StringComparison.OrdinalIgnoreCase))
+                scheme = "https";
+            else if (string.Equals(forwardedProto, "http", StringComparison.OrdinalIgnoreCase))
+                scheme = "http";
+
+            string forwardedHost = request.Headers["X-Forwarded-Host"]?.Split(',')[0].Trim();
+            if (!string.IsNullOrWhiteSpace(forwardedHost) &&
+                Uri.TryCreate(scheme + "://" + forwardedHost, UriKind.Absolute, out Uri forwardedUri) &&
+                string.IsNullOrEmpty(forwardedUri.UserInfo) &&
+                forwardedUri.AbsolutePath == "/" &&
+                string.IsNullOrEmpty(forwardedUri.Query) &&
+                string.IsNullOrEmpty(forwardedUri.Fragment))
+            {
+                return forwardedUri.GetLeftPart(UriPartial.Authority);
+            }
+        }
+
         if (!string.IsNullOrEmpty(PublicHost))
         {
-            return $"http://{PublicHost}:{Port}";
+            return $"{scheme}://{PublicHost}:{Port}";
         }
-        string host = request.UserHostName;
+
+        string host = request?.UserHostName;
         if (string.IsNullOrEmpty(host))
         {
-            return $"http://127.0.0.1:{Port}";
+            return $"{scheme}://127.0.0.1:{Port}";
         }
-        if (host.Contains(':')) return "http://" + host;
-        return $"http://{host}:{Port}";
+        if (host.Contains(':')) return scheme + "://" + host;
+        return $"{scheme}://{host}:{Port}";
     }
 
     /// <summary>ต้นฉบับ Gateway.cs:46 — iPhonePlayer→ios, Android→android, อื่น ๆ→windows</summary>
