@@ -50,8 +50,7 @@ internal static class LauncherChecks
             string vaultPath = Path.Combine(root, "account-profiles.v1.dat");
             var profileStore = new AccountProfileStore(vaultPath);
             profileStore.InitializeFromConfig("legacy-account-key");
-            Check(profileStore.ActiveProfile?.Name == "Existing account" &&
-                  profileStore.ActiveProfile.AccountKey == "legacy-account-key",
+            Check(profileStore.ActiveProfile is { Name: "Existing account", AccountKey: "legacy-account-key" },
                   "first run imports the existing account identity");
             AccountProfile secondProfile = profileStore.Create("Second account");
             Check(secondProfile.AccountKey.Length == 64 && secondProfile.AccountKey.All(Uri.IsHexDigit),
