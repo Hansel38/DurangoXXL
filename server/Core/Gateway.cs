@@ -220,6 +220,9 @@ public class Gateway
         _webServer.PostRoute["/sessions"] = delegate(HttpListenerRequest request, Dictionary<string, string> postData)
         {
             string remoteIp = request?.RemoteEndPoint?.Address?.ToString() ?? "?";
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required",
+                    "Game account sessions require HTTPS except on the local server machine.");
 
             // [5 ก.ย. 2026] กุญแจบัญชี — ตัวเกมส่งมาในช่อง account_id อยู่แล้วทุกคำขอ
             // (client/Durango.System/Platform.cs:118 BuildSessionForm) แต่ต้นฉบับคืนค่าว่างเสมอ
@@ -435,6 +438,9 @@ public class Gateway
         // ตัวเกมส่ง account_id มากับคำขอนี้อยู่แล้ว (Clusters.RequestAccounts ใช้ BuildSessionForm)
         _webServer.PostRoute["/accounts"] = delegate(HttpListenerRequest request, Dictionary<string, string> postData)
         {
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required",
+                    "Game account data requires HTTPS except on the local server machine.");
             string gameAccountKey = AccountKeys.Normalize(postData?.Get("account_id"));
             string ownerKey = gameAccountKey == null ? null : _authStore.ResolveOwnerKey(gameAccountKey);
             if (ownerKey == null)
