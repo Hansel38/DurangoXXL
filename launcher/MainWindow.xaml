@@ -64,7 +64,7 @@
      <TextBlock Text="BUILT ON COMMUNITY" FontSize="10" Foreground="#8190A3"/>
      <TextBlock Text="Based on ShuuuuShi’s&#x0a;Durango OffServer" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,8,0,12"/>
      <Button Content="Credits &amp; source  ↗" Click="OpenCredits" FontSize="11" Padding="8,8"/>
-     <TextBlock Text="WINDOWS x64  /  0.1.3" FontSize="10" Foreground="#8190A3" Margin="0,16,0,0"/>
+     <TextBlock Text="WINDOWS x64  /  0.1.4" FontSize="10" Foreground="#8190A3" Margin="0,16,0,0"/>
     </StackPanel>
    </Grid>
   </Border>
