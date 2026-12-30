@@ -48,6 +48,16 @@ try
         "server registration creates a session and game key without returning a password");
     Expect(authStore.ResolveOwnerKey(registered.GameAccountKey) == legacyKey,
         "registered account adopts the existing character owner key");
+    byte[] authDatabaseBytes = File.ReadAllBytes(authDatabasePath);
+    string authDatabaseText = Encoding.UTF8.GetString(authDatabaseBytes);
+    Expect(!authDatabaseText.Contains(password, StringComparison.Ordinal) &&
+           !authDatabaseText.Contains(registered.SessionToken, StringComparison.Ordinal) &&
+           !authDatabaseText.Contains(registered.GameAccountKey, StringComparison.Ordinal),
+        "server database stores password and session credentials only as hashes");
+    var restartedAuthStore = new AccountAuthStore(authDatabasePath);
+    AccountAuthSession restartedLogin = restartedAuthStore.Login(email, password);
+    Expect(restartedAuthStore.ResolveOwnerKey(restartedLogin.GameAccountKey) == legacyKey,
+        "server account credentials and character ownership survive a server restart");
     AccountAuthIdentity identity = authStore.FindSession(registered.SessionToken);
     Expect(identity?.AccountId == accountId && identity.Email == email,
         "server session token resolves the registered account identity");
