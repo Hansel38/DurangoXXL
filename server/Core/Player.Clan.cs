@@ -44,6 +44,7 @@ public partial class Player
         _connection.Recv(delegate(MakeClan msg, PacketHeader header)
         {
             string name = (msg.ClanName ?? string.Empty).Trim();
+            Console.WriteLine($"[clan] MakeClan received from {EntityId}: currency={msg.Currency}, name_length={name.Length}");
             if (_clanRegistry == null) { AbortClan(header.Seq, "ระบบเผ่ายังไม่พร้อมใช้งาน"); return; }
             if (!string.IsNullOrEmpty(CurrentMember.ClanId) || !string.IsNullOrEmpty(CurrentMember.ApplyingClanId))
             { AbortClan(header.Seq, "คุณเป็นสมาชิกหรือกำลังสมัครเข้าเผ่าอยู่แล้ว"); return; }
@@ -421,6 +422,7 @@ public partial class Player
         // Creation is free in this server build, so the matching cost query returns an empty Costs map.
         _connection.Recv(delegate(GetClanCreationCosts msg, PacketHeader header)
         {
+            Console.WriteLine($"[clan] GetClanCreationCosts requested by {EntityId}; returning free cost map");
             Send(new Costs(), header.Seq);
         });
 
