@@ -117,7 +117,7 @@
         </DockPanel>
         <Grid Margin="0,12,0,10">
          <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-         <ComboBox x:Name="AccountProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id" Height="42"
+         <ComboBox x:Name="AccountProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id" SelectionChanged="AccountProfileSelectionChanged" Height="42"
                    Background="#11151C" Foreground="#F2F3F5" BorderBrush="#465365" Padding="8,6"/>
          <TextBox x:Name="AccountProfileNameInput" Grid.Column="2" VerticalContentAlignment="Center"
                   ToolTip="Name for a new account profile" />
