@@ -202,7 +202,14 @@ public sealed class ClanRegistry
             member.ApplyingClanId = applyingClanId;
             appear.Member = member;
             context.AppearPlayer = appear;
-            context.Save();
+            try
+            {
+                context.Save();
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"[clan] failed to reconcile player {pair.Key}: {e.Message}");
+            }
         }
     }
 }
