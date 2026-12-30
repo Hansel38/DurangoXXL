@@ -236,6 +236,54 @@ public class GameServer
         }
 
         Connection connection = new(socket);
+
+        // Keepalive is sent on both logical TCP endpoints. Register it before Auth/Ready
+        // because the Radiotower endpoint does not create a Player instance.
+        connection.Recv(delegate(Keepalive msg, PacketHeader header)
+        {
+        });
+
+        // Radiotower uses a different handshake from the gameplay connection:
+        // Tune(EntityId, SessionToken, SyncedAt) instead of GetClock -> Auth -> Ready.
+        bool radiotowerAuthenticated = false;
+        connection.Recv(delegate(Tune tune, PacketHeader header)
+        {
+            // A connection already progressing through gameplay Auth must not be
+            // reclassified as a Radiotower connection (and Tune is accepted only once).
+            if (radiotowerAuthenticated || _connectionDict.ContainsKey(connection))
+            {
+                connection.Send(new Abort { Text = "Handshake Radiotower tidak valid" }, header.Seq);
+                connection.Close();
+                return;
+            }
+
+            // Match the same token-to-entity check used by the gameplay Auth handler.
+            if (!TryGetSessionEntityId(tune.SessionToken, out string sessionEntityId)
+                || !string.Equals(sessionEntityId, tune.EntityId, StringComparison.Ordinal))
+            {
+                Console.WriteLine($"[radiotower] Auth ditolak: token tidak cocok ({tune.EntityId})");
+                connection.Send(new Abort { Text = "Autentikasi chat tidak valid" }, header.Seq);
+                connection.Close();
+                return;
+            }
+
+            PlayerContext radiotowerContext = GetPlayerContext(tune.EntityId);
+            if (radiotowerContext == null)
+            {
+                Console.WriteLine($"[radiotower] Auth ditolak: karakter tidak ditemukan ({tune.EntityId})");
+                connection.Send(new Abort { Text = "Karakter tidak ditemukan" }, header.Seq);
+                connection.Close();
+                return;
+            }
+
+            // This is an authenticated chat socket, not a gameplay Player socket.
+            // Keep it in _connections so GameServer.Process continues pumping it.
+            radiotowerAuthenticated = true;
+            _pendingAuth.Remove(connection);
+            RadiotowerSession.Register(connection, radiotowerContext);
+            connection.Send(new Conversations { _Conversations = Array.Empty<Conversation>() }, header.Seq);
+            Console.WriteLine($"[radiotower] Terautentikasi: {tune.EntityId}");
+        });
         connection.Recv(delegate(GetClock getClock, PacketHeader header)
         {
             Clock msg = default;
@@ -245,6 +293,12 @@ public class GameServer
         });
         connection.Recv(delegate(Auth auth, PacketHeader header)
         {
+            if (radiotowerAuthenticated)
+            {
+                connection.Send(new Abort { Text = "Koneksi Radiotower tidak menerima Auth gameplay" }, header.Seq);
+                connection.Close();
+                return;
+            }
             // [4 ก.ย. 2026] ก่อนหน้านี้เชื่อ auth.EntityId ตรง ๆ — ใครก็ยิง Auth อ้างเป็น entity id ใครก็ได้
             // สวมรอยตัวละครคนอื่นได้ทันที ⇒ ต้องผูกกับ token ที่ /sessions ออกให้เท่านั้น (เหมือน server/ หลัก)
             if (!TryGetSessionEntityId(auth.SessionToken, out string sessionEntityId)
