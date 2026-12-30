@@ -372,7 +372,7 @@ public partial class MainWindow : Window
 
     LoginInput? ShowLoginDialog()
     {
-        var dialog = CreateAccountDialog("Login", "Sign in to your account", 320);
+        var dialog = CreateAccountDialog("Login", "Sign in to your account", 370);
         var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
