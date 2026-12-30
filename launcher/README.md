@@ -21,6 +21,7 @@ Local preferences, logs, downloads and backups live in `.launcher/`, which is ex
 
 The Overview page includes local account profiles:
 
+- **First launch:** when no `account=` key exists yet, the launcher automatically creates a unique 256-bit **This device** identity and writes it to `game/offserver.txt` before the game starts.
 - **Create profile** generates a new random 256-bit account key. The server creates that identity's character slot the first time the game connects and a character is created.
 - **Login / switch** selects a saved profile and writes its `account=` key to `game/offserver.txt`.
 - **Logout** clears the configured key and signed-in selection. It does not delete server characters, saves, clans, or the saved profile.
