@@ -11,6 +11,9 @@
     <StartupObject>ProjectDoorango.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
+  </ItemGroup>
+  <ItemGroup>
     <Resource Include="Assets/Doorango.ico" />
     <Resource Include="Assets/Doorango.png" />
   </ItemGroup>
