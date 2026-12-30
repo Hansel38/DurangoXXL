@@ -37,12 +37,10 @@ public partial class Player
 
     private void RegisterClanHandlers()
     {
-        // ── กลุ่มที่ 1: คำสั่งจัดการเผ่า (ทำจริงไม่ได้ → Abort พร้อมข้อความ) ────────────
+        // ── Core clan lifecycle and membership actions ───────────────────────────────────
 
-        // MakeClan (3651) — ปุ่ม "สร้างเผ่า" · client/ClanSystem.cs:535-548
-        // ยิงพร้อม ClanName + Currency แล้ว .On<OK> จะเด้งป้าย "สร้างเผ่า <ชื่อ> แล้ว"
-        // ต่อด้วย .All → HandleResult(ClanSystem.cs:479-482) ปิดหน้าต่างถ้าสำเร็จ
-        // ⇒ ต้องไม่ตอบ OK เด็ดขาด ไม่งั้นป้ายขึ้นแต่เผ่าไม่มีอยู่จริง
+        // MakeClan (3651) — create a persistent cluster-wide record before acknowledging success.
+        // The selected Currency is retained by the protocol, but this server build has no creation fee.
         _connection.Recv(delegate(MakeClan msg, PacketHeader header)
         {
             string name = (msg.ClanName ?? string.Empty).Trim();
@@ -102,9 +100,8 @@ public partial class Player
             Send(new OK(), header.Seq);
         });
 
-        // LeaveClan (3652) — ออกจากเผ่า · client/ClanSystem.cs:558-576
-        // ฝั่งเกมกันไว้ชั้นหนึ่งแล้ว (PlayerClan == null → ไม่ยิง) ⇒ ที่มาถึงตรงนี้แปลว่า
-        // ฝั่งเกมคิดว่ามีเผ่าอยู่ แต่ฝั่งเราไม่มีที่เก็บ ⇒ บอกตรง ๆ ว่าทำให้ไม่ได้
+        // LeaveClan (3652) — members may leave; a departing leader hands leadership to
+        // the highest-grade remaining member, with a deterministic entity-id tie-break.
         _connection.Recv(delegate(LeaveClan msg, PacketHeader header)
         {
             ClanRecord clan = _clanRegistry?.Find(CurrentMember.ClanId);
@@ -113,6 +110,7 @@ public partial class Player
             { AbortClan(header.Seq, "คุณไม่ได้เป็นสมาชิกของเผ่านี้"); return; }
 
             var oldMembers = new Dictionary<string, int>(clan.Members, StringComparer.Ordinal);
+            var oldAppliers = new List<string>(clan.Appliers);
             clan.Members.Remove(EntityId);
             PlayerContext newLeaderContext = null;
             string newLeaderId = null;
@@ -134,10 +132,20 @@ public partial class Player
             }
 
             bool deleted = clan.Members.Count == 0;
-            if (deleted) _clanRegistry.Remove(clan.Id);
+            string[] disbandedApplicants = deleted ? clan.Appliers.ToArray() : Array.Empty<string>();
+            if (deleted)
+            {
+                _clanRegistry.Remove(clan.Id);
+                clan.Appliers.Clear();
+            }
             if (!SaveClanRegistry())
             {
-                if (deleted) _clanRegistry.Clans[clan.Id] = clan;
+                if (deleted)
+                {
+                    _clanRegistry.Clans[clan.Id] = clan;
+                    clan.Appliers.Clear();
+                    clan.Appliers.AddRange(oldAppliers);
+                }
                 clan.Members.Clear();
                 foreach (var pair in oldMembers) clan.Members[pair.Key] = pair.Value;
                 AbortClan(header.Seq, "บันทึกการออกจากเผ่าไม่สำเร็จ");
@@ -151,6 +159,13 @@ public partial class Player
             }
             SetClanMember(_context, string.Empty, string.Empty, -1, string.Empty);
             NotifyCurrentClanMemberChanged();
+            foreach (string applicantId in disbandedApplicants)
+            {
+                PlayerContext applicant = _resolvePlayerContext?.Invoke(applicantId);
+                if (applicant == null) continue;
+                SetClanMember(applicant, string.Empty, string.Empty, -1, string.Empty);
+                PersistAndNotifyClanMember(applicant);
+            }
             NotifyClanMembers(clan);
             Send(new OK(), header.Seq);
         });
@@ -572,7 +587,14 @@ public partial class Player
     private void PersistAndNotifyClanMember(PlayerContext context)
     {
         if (context == null) return;
-        context.Save();
+        try
+        {
+            context.Save();
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[clan] player member save failed: " + e.Message);
+        }
         _notifyPlayerMember?.Invoke(context.EntityId, context.AppearPlayer.Member);
     }
 
