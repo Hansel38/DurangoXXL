@@ -959,9 +959,36 @@ public class Gateway
         }
 
         const string clanPrefix = "/clans/";
+        const string clanEmblemSuffix = "/emblem.png";
         if (pathOnly.StartsWith(clanPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            string clanId = Uri.UnescapeDataString(pathOnly.Substring(clanPrefix.Length));
+            string clanPath = pathOnly.Substring(clanPrefix.Length);
+
+            // Custom clan-emblem storage/editor is not implemented yet. The client asks
+            // for this URL even when a clan has no uploaded emblem; return an intentional
+            // 404 so it can use its built-in no-emblem artwork instead of the generic
+            // unknown-route 400 response.
+            if (clanPath.EndsWith(clanEmblemSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                string emblemClanId = Uri.UnescapeDataString(
+                    clanPath.Substring(0, clanPath.Length - clanEmblemSuffix.Length));
+                if (!string.IsNullOrWhiteSpace(emblemClanId) && emblemClanId.IndexOf('/') < 0)
+                {
+                    return (HttpListenerRequest request, Dictionary<string, string> _) =>
+                    {
+                        if (!string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                            return new WebServer.NotFountResponse();
+
+                        if (_host.Clans?.Find(emblemClanId) == null)
+                            return new WebServer.JsonResponse("{}", HttpStatusCode.NotFound);
+
+                        Console.WriteLine($"[clan] no custom emblem for {emblemClanId}; returning 404");
+                        return new WebServer.NotFountResponse();
+                    };
+                }
+            }
+
+            string clanId = Uri.UnescapeDataString(clanPath);
             if (!string.IsNullOrWhiteSpace(clanId) && clanId.IndexOf('/') < 0)
             {
                 return (HttpListenerRequest request, Dictionary<string, string> _) =>
