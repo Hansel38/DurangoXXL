@@ -12,8 +12,6 @@ namespace ProjectDoorango;
 /// </summary>
 public sealed record LauncherAccountSession(
     string Gateway,
-    string AccountId,
-    string Email,
     string SessionToken,
     string GameAccountKey);
 
@@ -52,7 +50,6 @@ public sealed class LauncherAuthSessionStore
             LauncherAccountSession? session = JsonSerializer.Deserialize<LauncherAccountSession>(plaintext);
             if (session == null ||
                 string.IsNullOrWhiteSpace(session.Gateway) ||
-                string.IsNullOrWhiteSpace(session.AccountId) ||
                 !IsSecret(session.SessionToken) ||
                 !IsSecret(session.GameAccountKey))
                 throw new InvalidDataException("The saved login session is incomplete.");
@@ -76,8 +73,7 @@ public sealed class LauncherAuthSessionStore
     {
         ArgumentNullException.ThrowIfNull(session);
         LauncherService.ParseGateway(session.Gateway);
-        if (string.IsNullOrWhiteSpace(session.AccountId) ||
-            !IsSecret(session.SessionToken) ||
+        if (!IsSecret(session.SessionToken) ||
             !IsSecret(session.GameAccountKey))
             throw new InvalidOperationException("The server returned an invalid login session.");
 
