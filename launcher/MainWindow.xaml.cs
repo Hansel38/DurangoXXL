@@ -27,7 +27,22 @@ public partial class MainWindow : Window
         this.preview = preview;
         service = new LauncherService(root, Log);
         accounts = new AccountProfileStore();
-        accounts.InitializeFromConfig(service.ReadAccountKey());
+        string configuredAccountKey = service.ReadAccountKey();
+        accounts.InitializeFromConfig(configuredAccountKey);
+        AccountProfile? activeAccount = accounts.ActiveProfile;
+        if (!preview && activeAccount != null &&
+            !string.Equals(configuredAccountKey, activeAccount.AccountKey, StringComparison.Ordinal))
+        {
+            if (service.GameRunning)
+            {
+                Log("A default account identity is ready but cannot be applied while Durango is running. Close the game and restart the launcher to apply it.");
+            }
+            else
+            {
+                service.SaveAccountKey(activeAccount.AccountKey);
+                Log("Applied the active account identity to game/offserver.txt.");
+            }
+        }
         prefs = service.LoadPreferences();
         RemoteGatewayInput.Text = prefs.Gateway;
         RootLabel.Text = "Installation folder: " + service.Root;
