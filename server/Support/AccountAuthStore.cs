@@ -35,6 +35,7 @@ public sealed class AccountAuthException : Exception
 /// </summary>
 public sealed class AccountAuthStore
 {
+    public const long SessionLifetimeSeconds = 30L * 24 * 60 * 60;
     private const int PasswordIterations = 600_000;
     private const int PasswordSaltLength = 16;
     private const int PasswordHashLength = 32;
@@ -55,7 +56,6 @@ public sealed class AccountAuthStore
         {
             DataSource = DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared,
             DefaultTimeout = 10
         }.ToString();
 
@@ -274,7 +274,7 @@ VALUES ($account_id, $token_hash, $game_key_hash, $created_utc, $expires_utc, NU
             command.Parameters.Add("$token_hash", SqliteType.Blob).Value = tokenHash;
             command.Parameters.Add("$game_key_hash", SqliteType.Blob).Value = gameKeyHash;
             command.Parameters.AddWithValue("$created_utc", now);
-            command.Parameters.AddWithValue("$expires_utc", now + (30L * 24 * 60 * 60));
+            command.Parameters.AddWithValue("$expires_utc", now + SessionLifetimeSeconds);
             command.ExecuteNonQuery();
             return new AccountAuthSession(accountId, email, sessionToken, gameAccountKey);
         }
@@ -290,7 +290,7 @@ VALUES ($account_id, $token_hash, $game_key_hash, $created_utc, $expires_utc, NU
         var connection = new SqliteConnection(connectionString);
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;";
+        command.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000; PRAGMA synchronous=FULL;";
         command.ExecuteNonQuery();
         return connection;
     }
