@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Threading;
+using System.Runtime.InteropServices;
 using Durango.Online;
 using Durango.Utils;
 using Durango.Utils.Extensions;
@@ -26,6 +27,58 @@ internal static class Program
     private static Host _host;
 
     private static int _shutdownDone;
+    private const uint WindowsTimerResolutionMs = 1;
+    private static int _windowsTimerResolutionActive;
+
+    [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+    private static extern uint TimeBeginPeriod(uint period);
+
+    [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+    private static extern uint TimeEndPeriod(uint period);
+
+    /// <summary>
+    /// Request a 1 ms Windows timer resolution while this server is running.
+    /// This improves Thread.Sleep accuracy; it does not change Stopwatch precision.
+    /// </summary>
+    private static void EnableWindowsTimerResolution()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        try
+        {
+            uint result = TimeBeginPeriod(WindowsTimerResolutionMs);
+            if (result == 0)
+            {
+                Volatile.Write(ref _windowsTimerResolutionActive, 1);
+                Console.WriteLine("[timing] Windows timer resolution request: 1 ms enabled");
+            }
+            else
+            {
+                Console.WriteLine($"[timing] Windows timer resolution request failed (MMRESULT={result}); using system default");
+            }
+        }
+        catch (Exception e)
+        {
+            // Non-fatal: retain the default scheduler behavior if winmm is unavailable.
+            Console.WriteLine("[timing] Windows timer resolution unavailable: " + e.Message);
+        }
+    }
+
+    private static void RestoreWindowsTimerResolution()
+    {
+        if (Interlocked.Exchange(ref _windowsTimerResolutionActive, 0) == 0) return;
+
+        try
+        {
+            uint result = TimeEndPeriod(WindowsTimerResolutionMs);
+            if (result != 0)
+                Console.WriteLine($"[timing] Windows timer resolution restore failed (MMRESULT={result})");
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[timing] Could not restore Windows timer resolution: " + e.Message);
+        }
+    }
 
     /// <summary>เซฟทุกอย่างแล้วปิดให้เรียบร้อย — เรียกซ้ำได้ (ทำจริงครั้งเดียว)</summary>
     private static void ShutdownSafely(string reason)
@@ -41,6 +94,10 @@ internal static class Program
         catch (Exception e)
         {
             Console.WriteLine("[boot] ⚠️ เซฟตอนปิดไม่สำเร็จ: " + e.Message);
+        }
+        finally
+        {
+            RestoreWindowsTimerResolution();
         }
     }
 
@@ -297,6 +354,9 @@ internal static class Program
             : "[boot] /health ต้องมี ?token=… (ตั้งจาก --admin-token/env แล้ว)");
 
         // ---- main loop (ต้นฉบับ: GameManager.Update → Server.Process ทุกเฟรม; เซิร์ฟรันคงที่ 120 TPS) ----
+        // Windows' default timer granularity can round an 8 ms Thread.Sleep up to ~15 ms.
+        // Request 1 ms resolution for this server process only; restore it on every shutdown path.
+        EnableWindowsTimerResolution();
         int frameMs = 1000 / _ticksPerSecond;
         long lastSave = 0;
         int loopErrors = 0;
