@@ -18,6 +18,7 @@ public record RepositorySnapshot(string Commit, string Url, RepositoryFile[] Fil
 public record TransferProgress(string Message, double Percent);
 public record Preferences(string Gateway = "http://127.0.0.1:8190", bool AutoStart = true);
 public sealed record LauncherAccountIdentity(string AccountId, string Email);
+public sealed record LauncherAuthResult(LauncherAccountSession Session, LauncherAccountIdentity Identity);
 
 public sealed class LauncherService : IDisposable
 {
@@ -129,7 +130,7 @@ public sealed class LauncherService : IDisposable
     /// Applies the selected identity to the client config. The game must be closed:
     /// the client reads this value during startup and all launches share this game folder.
     /// </summary>
-    public async Task<LauncherAccountSession> RegisterAccountAsync(
+    public async Task<LauncherAuthResult> RegisterAccountAsync(
         string gateway, string accountId, string email, string password,
         string legacyAccountKey, CancellationToken token)
     {
@@ -150,7 +151,7 @@ public sealed class LauncherService : IDisposable
         return ParseAuthSession(gateway, json.RootElement);
     }
 
-    public async Task<LauncherAccountSession> LoginAccountAsync(
+    public async Task<LauncherAuthResult> LoginAccountAsync(
         string gateway, string accountIdOrEmail, string password, CancellationToken token)
     {
         EnsureSecureAccountGateway(gateway);
@@ -208,7 +209,7 @@ public sealed class LauncherService : IDisposable
         return (response.StatusCode, body);
     }
 
-    private static LauncherAccountSession ParseAuthSession(string gateway, JsonElement root)
+    private static LauncherAuthResult ParseAuthSession(string gateway, JsonElement root)
     {
         string accountId = root.GetProperty("account_id").GetString() ?? "";
         string email = root.GetProperty("email").GetString() ?? "";
@@ -218,7 +219,9 @@ public sealed class LauncherService : IDisposable
             sessionToken.Length != 64 || gameAccountKey.Length != 64 ||
             !sessionToken.All(Uri.IsHexDigit) || !gameAccountKey.All(Uri.IsHexDigit))
             throw new InvalidOperationException("The server returned an invalid login session.");
-        return new LauncherAccountSession(NormalizeGateway(gateway), accountId, email, sessionToken, gameAccountKey);
+        return new LauncherAuthResult(
+            new LauncherAccountSession(NormalizeGateway(gateway), sessionToken, gameAccountKey),
+            new LauncherAccountIdentity(accountId, email));
     }
 
     private static void EnsureAuthSuccess(System.Net.HttpStatusCode status, string body)
