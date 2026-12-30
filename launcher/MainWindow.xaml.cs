@@ -82,9 +82,7 @@ public partial class MainWindow : Window
     {
         AccountProfile? active = accounts.ActiveProfile;
         AccountStatusText.Text = active == null ? "Signed out" : active.Name;
-        ClientVersion.Text = service.GameInstalled
-            ? FormatVersion(service.InstalledVersion())
-            : "Not installed";
+        ClientVersion.Text = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.5";
 
         PlayButton.Content = service.GameInstalled ? "▶   Play" : "↓   Install game";
         PlayButton.IsEnabled = !busy && (!service.GameInstalled || active != null);
@@ -93,12 +91,6 @@ public partial class MainWindow : Window
         LogoutButton.IsEnabled = !busy && !service.GameRunning && active != null;
         ConnectButton.IsEnabled = !busy && !service.GameRunning;
         ServerAddressInput.IsEnabled = !busy && !service.GameRunning;
-    }
-
-    static string FormatVersion(string version)
-    {
-        if (string.IsNullOrWhiteSpace(version)) return "Installed";
-        return version.Length == 40 ? "Build " + version[..7] : version;
     }
 
     void SetServerStatus(bool online, string message)
@@ -136,7 +128,8 @@ public partial class MainWindow : Window
     {
         if (busy) return;
         busy = true;
-        operation = new CancellationTokenSource();
+        var currentOperation = new CancellationTokenSource();
+        operation = currentOperation;
         OperationText.Text = message;
         ReadyDescription.Text = "Please wait while the launcher completes this action.";
         Progress.Visibility = Visibility.Visible;
@@ -150,12 +143,12 @@ public partial class MainWindow : Window
         {
             try
             {
-                await action(operation.Token);
+                await action(currentOperation.Token);
                 if (!closing) OperationText.Text = "Ready.";
             }
             catch (OperationCanceledException)
             {
-                OperationText.Text = operation.IsCancellationRequested
+                OperationText.Text = currentOperation.IsCancellationRequested
                     ? "Operation cancelled."
                     : "The connection timed out. Please try again.";
             }
@@ -168,8 +161,8 @@ public partial class MainWindow : Window
             finally
             {
                 busy = false;
-                operation.Dispose();
-                operation = null;
+                currentOperation.Dispose();
+                if (ReferenceEquals(operation, currentOperation)) operation = null;
                 Progress.Visibility = Visibility.Collapsed;
                 CancelButton.Visibility = Visibility.Collapsed;
                 UpdateControls();
