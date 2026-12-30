@@ -26,7 +26,7 @@ The Overview page includes local account profiles:
 - **Logout** clears the configured key and signed-in selection. It does not delete server characters, saves, clans, or the saved profile.
 - Close Durango before switching or logging out. The client reads the account key during startup, and one installed game folder has one active `offserver.txt` value.
 
-The profile vault is stored at `%LOCALAPPDATA%\\ProjectDoorango\\account-profiles.v1.dat` and encrypted with Windows DPAPI for the current Windows user. It cannot automatically be decrypted by a different Windows user or on another PC.
+The profile vault is stored at `%LOCALAPPDATA%\\ProjectDoorango\\account-profiles.v1.dat` and encrypted with Windows DPAPI for the current Windows user. It cannot automatically be decrypted by a different Windows user or on another PC. The active key is also written in plain text to `game/offserver.txt` because the game client must read it; keep the game folder private and do not share that file.
 
 **Authentication scope:** these are local account-key profiles, not username/password accounts. The current server treats `account_id` as a bearer identity key. A real username/password registration service, HTTPS deployment, password recovery, and server-side logout/revocation are separate work and are not claimed by this feature. Do not expose the current HTTP gateway to untrusted networks.
 
