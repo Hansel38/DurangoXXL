@@ -1,0 +1,57 @@
+# Launcher Account Authentication
+
+## Storage and ownership
+
+The server creates its account database beside the durable player/world saves:
+
+`<AppData.BasePath>/auth/accounts.sqlite3`
+
+With the standard repository launch settings this is:
+
+`server/AppData-nx/auth/accounts.sqlite3`
+
+Keep this file on the server. It is runtime state and is ignored by Git. Back it up with the server's other persistent data. Stop the server before making a simple file copy so SQLite has flushed its WAL, or use a SQLite online-backup tool.
+
+The database stores:
+
+- Account ID and email address.
+- A per-account random password salt and PBKDF2-HMAC-SHA256 password hash (600,000 iterations); never the plaintext password.
+- A stable server-side owner key that identifies the player's existing character saves.
+- SHA-256 hashes of launcher session tokens and game access keys, with creation, expiry, and revocation timestamps.
+
+Passwords are not written to launcher preferences, logs, `offserver.txt`, or the local session cache.
+
+## Client storage
+
+The launcher stores only the current server URL, a random launcher session token, and a separate random game access key. That small session record is protected with Windows DPAPI for the current Windows user in:
+
+`%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat`
+
+The game access key is also written to `game/offserver.txt` because the Durango client reads its `account=` setting when it calls the existing game API. It is not the account ID or password. Keep `offserver.txt` private.
+
+The launcher retrieves the account ID/email from `GET /auth/me` when it verifies a saved session; those values are not persisted in the local session file or launcher log.
+
+## Character-save migration
+
+On the first Register from a PC with an existing `account=` value in `offserver.txt`, the launcher submits that old key as `legacy_account_key`. The server adopts it as the account's stable owner key, so existing characters remain attached to the new registered account. After registration the launcher replaces the old local key with a new per-session game access key.
+
+Do not delete or regenerate the old `account=` value before registering the account that should own those characters. A later login from another PC receives a different game key, but the server maps it to the same stable owner key.
+
+## Launcher endpoints
+
+- `POST /auth/register`: account ID, email, password, and optional legacy game key.
+- `POST /auth/login`: account ID or email and password.
+- `GET /auth/me`: verifies the bearer session token and returns account ID/email.
+- `POST /auth/logout`: revokes the launcher session and its associated game access key.
+
+These routes are separate from the game's `POST /accounts` and `POST /sessions` routes. The latter now resolve the random game access key to the stable server-side owner key. Revoking a launcher session also makes that game access key unusable for new game sessions and account-list requests.
+
+Sessions expire after 30 days. Each successful login creates a separate session, so logging out one device does not invalidate another device's session.
+
+## Transport security
+
+Plain HTTP is allowed only for loopback development/testing (for example, `http://127.0.0.1:8190`). Account registration, login, account-list requests, and game-session creation from remote clients require HTTPS.
+
+For public hosting, put a TLS reverse proxy such as Caddy in front of the server's HTTP gateway on the same machine. Expose HTTPS publicly; restrict direct access to the backend HTTP gateway to localhost/the proxy. Configure the launcher gateway as the HTTPS URL so the Durango client also uses HTTPS for its gateway requests. The gameplay TCP port remains a separate service and must be exposed according to the server's network configuration.
+
+Email verification and password-reset flows are not part of this first account-authentication implementation.
