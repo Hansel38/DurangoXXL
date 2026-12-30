@@ -13,6 +13,8 @@ public sealed record AccountProfile(
 
 internal sealed class AccountProfileVault
 {
+    public AccountProfileVault() { }
+
     public int Version { get; set; } = 1;
     public string? ActiveProfileId { get; set; }
     public List<AccountProfile> Profiles { get; set; } = new();
