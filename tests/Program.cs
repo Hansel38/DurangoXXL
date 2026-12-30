@@ -177,6 +177,11 @@ try
     pets.Add(new Player.PetStore.Entry { Pet = new Pet { EntityId = "regression-pet" } });
     var petsInfoReplies = new HashSet<uint>();
     bool grazingPetReturnedToClient = false;
+    bool petsInfoWasUnhandled = false;
+    receiving.OnUnhandled = (header, payload) =>
+    {
+        if (header.TypeCode == PetsInfo.TypeCode) petsInfoWasUnhandled = true;
+    };
     receiving.Recv(delegate(PetsInfo msg, PacketHeader header)
     {
         petsInfoReplies.Add(header.ReplyOf);
@@ -212,6 +217,7 @@ try
     Call(player, "HandleGrazePetsMsg", new GrazePets { PetIdsToGraze = Array.Empty<string>() }, 46u);
     ReceivePetsInfo(46);
     Expect(changes == 2, "unchanged grazing selection does not trigger another save");
+    Expect(!petsInfoWasUnhandled, "client test connection handles all pet-info replies");
     pets.Clear();
 
     // Clan notification preferences use the now-routable Radiotower connection.
@@ -273,7 +279,7 @@ try
            !restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.ClanWar],
         "clan notification settings restore on reconnect with a non-null response map");
 
-    Expect(true, "clan notification exchange completes after pet-info replies are drained");
+
 
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
