@@ -122,9 +122,14 @@ internal static class LauncherChecks
                 new string('b', 64));
             authSessionStore.Save(authSession);
             byte[] encryptedAuthSession = File.ReadAllBytes(authSessionPath);
-            Check(!Encoding.UTF8.GetString(encryptedAuthSession).Contains(authSession.SessionToken, StringComparison.Ordinal) &&
-                  !Encoding.UTF8.GetString(encryptedAuthSession).Contains(authSession.GameAccountKey, StringComparison.Ordinal),
+            string encryptedAuthText = Encoding.UTF8.GetString(encryptedAuthSession);
+            Check(!encryptedAuthText.Contains(authSession.SessionToken, StringComparison.Ordinal) &&
+                  !encryptedAuthText.Contains(authSession.GameAccountKey, StringComparison.Ordinal),
                   "server session token and game key are DPAPI encrypted on the client");
+            Check(!encryptedAuthText.Contains("test-player", StringComparison.Ordinal) &&
+                  !encryptedAuthText.Contains("example.test", StringComparison.Ordinal) &&
+                  !encryptedAuthText.Contains("password", StringComparison.OrdinalIgnoreCase),
+                  "account ID, email, and password are not persisted in the client session cache");
             var restoredAuthSession = authSessionStore.Load();
             Check(restoredAuthSession == authSession,
                   "encrypted server login session survives launcher restart");
