@@ -47,6 +47,27 @@ internal static class LauncherChecks
             await Reject(() => { LauncherService.UpdateAccountKey(config, "../invalid"); return Task.CompletedTask; },
                 "account key rejects path and delimiter characters");
 
+            string deviceRoot = Path.Combine(root, "device-profile-case");
+            using (var deviceService = new LauncherService(deviceRoot, _ => { }))
+            {
+                string deviceVaultPath = Path.Combine(deviceRoot, "account-profiles.v1.dat");
+                var deviceProfiles = new AccountProfileStore(deviceVaultPath);
+                deviceProfiles.InitializeFromConfig(deviceService.ReadAccountKey());
+                AccountProfile deviceProfile = deviceProfiles.ActiveProfile
+                    ?? throw new Exception("First-run device profile was not created.");
+                Check(deviceProfile.IsDeviceIdentity && deviceProfile.AccountKey.Length == 64 &&
+                      deviceProfile.AccountKey.All(Uri.IsHexDigit),
+                      "first-run without account config creates a valid unique device identity");
+                deviceService.SaveAccountKey(deviceProfile.AccountKey);
+                Check(deviceService.ReadAccountKey() == deviceProfile.AccountKey,
+                      "first-run device identity is written to offserver.txt");
+                var restartedDeviceProfiles = new AccountProfileStore(deviceVaultPath);
+                restartedDeviceProfiles.InitializeFromConfig(deviceService.ReadAccountKey());
+                Check(restartedDeviceProfiles.ActiveProfile is { } restoredDevice &&
+                      restoredDevice.Id == deviceProfile.Id && restoredDevice.AccountKey == deviceProfile.AccountKey,
+                      "first-run device identity remains stable after launcher restart");
+            }
+
             string vaultPath = Path.Combine(root, "account-profiles.v1.dat");
             var profileStore = new AccountProfileStore(vaultPath);
             profileStore.InitializeFromConfig("legacy-account-key");
