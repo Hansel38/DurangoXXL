@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -207,6 +208,7 @@ public partial class MainWindow : Window
         if (service.GameRunning || activeSession != null) return;
         RegistrationInput? input = ShowRegistrationDialog();
         if (input == null) return;
+        RegistrationInput credentials = input;
 
         try
         {
@@ -220,7 +222,7 @@ public partial class MainWindow : Window
                 // preserving characters created before central accounts were introduced.
                 string legacyKey = service.ReadAccountKey();
                 LauncherAccountSession session = await service.RegisterAccountAsync(
-                    gateway, input.AccountId, input.Email, input.Password, legacyKey, token);
+                    gateway, credentials.AccountId, credentials.Email, credentials.Password, legacyKey, token);
                 service.SaveAccountKey(session.GameAccountKey);
                 service.SavePreferences(new Preferences(gateway, false));
                 authSessions.Save(session);
@@ -242,6 +244,7 @@ public partial class MainWindow : Window
         if (service.GameRunning || activeSession != null) return;
         LoginInput? input = ShowLoginDialog();
         if (input == null) return;
+        LoginInput credentials = input;
 
         try
         {
@@ -252,7 +255,7 @@ public partial class MainWindow : Window
                     throw new InvalidOperationException("Connect to an available server before logging in.");
 
                 LauncherAccountSession session = await service.LoginAccountAsync(
-                    gateway, input.AccountIdOrEmail, input.Password, token);
+                    gateway, credentials.AccountIdOrEmail, credentials.Password, token);
                 service.SaveAccountKey(session.GameAccountKey);
                 service.SavePreferences(new Preferences(gateway, false));
                 authSessions.Save(session);
@@ -272,9 +275,9 @@ public partial class MainWindow : Window
     async void LogoutAccount(object sender, RoutedEventArgs e)
     {
         if (service.GameRunning || activeSession == null) return;
+        LauncherAccountSession session = activeSession;
         await Run("Signing out…", async token =>
         {
-            LauncherAccountSession session = activeSession;
             await service.LogoutAccountAsync(session, token);
             service.SaveAccountKey(string.Empty);
             authSessions.Clear();
@@ -368,9 +371,10 @@ public partial class MainWindow : Window
         return accepted ? (LoginInput?)buttons.Result : null;
     }
 
-    static Window CreateAccountDialog(string title, string heading, double height) => new()
+    Window CreateAccountDialog(string title, string heading, double height) => new()
     {
         Title = title,
+        Owner = this,
         Width = 420,
         Height = height,
         ResizeMode = ResizeMode.NoResize,
