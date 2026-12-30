@@ -28,14 +28,12 @@ namespace Durango.Online;
 //     ตรวจแล้วว่าส่งเป็นสตริงเปล่า ๆ ได้ ไม่ต้องเป็น msgid: client/LocalizeSystem.cs:583-586
 //     รับ UnderlyingType == string ตรง ๆ
 //
-//  ═══ 3 ตัวท้าย (แจ้งเตือน/สมัครช่องแชทเผ่า) มาทางสายอื่น ═══
-//  ToggleClanNotification · GetClanNotificationEnabled · ResubscribeClanChannel ฝั่งเกมยิงผ่าน
-//  **Connections.Radiotower** ไม่ใช่ Frontend (client/SocialSystem.cs:395, 1228, 1341)
-//  และ gateway ของเรา (server/Core/Gateway.cs:261-265) แจกแต่ "frontend_addresses"
-//  ไม่มี "radiotower_addresses" ที่ client/Durango.UI/TitleMenuGroup.cs:918-922 ใช้ตั้ง endpoint
-//  ⇒ สาย radiotower ไม่เคยต่อติด ตอนนี้ยังมาไม่ถึง handler พวกนี้
-//    แต่ลงทะเบียนไว้ให้ถูกชนิดเผื่อวันหลังชี้ radiotower มาที่พอร์ตเกมเดียวกัน (เรามี Connection
-//    เดียวต่อผู้เล่น) — ไม่มีผลเสียถ้ายังไม่ต่อ และกัน log "ไม่มี handler" ล่วงหน้า
+//  ═══ 3 ตัวท้าย (แจ้งเตือน/สมัครช่องแชทเผ่า) มาทาง Radiotower ═══
+//  Gateway /entry ส่ง radiotower_addresses แล้ว (Core/Gateway.cs) โดยชี้มาที่พอร์ตเกมเดียวกัน
+//  GameServer แยก Tune ออกจาก gameplay Auth และผูก RadiotowerSession กับ Player ที่ยืนยันแล้ว
+//  ⇒ ToggleClanNotification · GetClanNotificationEnabled · ResubscribeClanChannel มาถึง
+//     handler ในไฟล์นี้ได้จริง; การล็อกอินล่าสุดยืนยัน [radiotower] Terautentikasi ใน runtime log
+//  เรายังใช้ TCP connection เดียวต่อผู้เล่น ไม่ได้เปิด process/port Radiotower แยกแบบ NEXON
 //
 //  ℹ️ ข้อมูลจริงที่มี: server/data/assets/clan.json มีแค่ level_thresholds + level_rewards
 //     (ของฝั่ง client ใช้คำนวณแถบ exp เผ่า — client/ClanSystem.cs:363-383) **ไม่มี** ค่าสร้างเผ่า
@@ -46,11 +44,10 @@ namespace Durango.Online;
 
 public partial class Player
 {
-    // สวิตช์แจ้งเตือนแชทช่องเผ่า (Clan / ClanWar) ที่ผู้เล่นกดเปิด-ปิดเอง
-    // เก็บไว้ "ในเซสชันนี้เท่านั้น" — ยังไม่บันทึกลง PlayerContext เพราะงานนี้ห้ามแก้ไฟล์อื่น
-    // ⇒ ออกจากเกมแล้วค่าจะกลับเป็นว่าง (= ไม่ได้เปิดช่องไหนเลย) **การตีความของเรา**
-    // ค่าเริ่มต้น null แปลว่า "ผู้เล่นยังไม่เคยตั้ง" ตอบกลับเป็นแมปว่างซึ่งฝั่งเกมอ่านว่าปิดหมด
-    // (client/SocialSystem.cs:1240-1244 IsClanPushEnabled → dict.Get(key, defaultValue: false))
+    // แคชสวิตช์แจ้งเตือนแชทช่องเผ่าใน connection ปัจจุบัน
+    // ค่าจริงถูกคัดลอกลง PlayerContext.ClanChannelNotifications ทุกครั้งที่ Toggle
+    // และ GetClanNotificationEnabled จะกู้ค่ากลับมาเมื่อผู้เล่นเชื่อมต่อใหม่
+    // null หมายถึงยังไม่ hydrate; map ว่างหมายถึงปิดทุก channel
     private Dictionary<ChannelType, bool> _clanChannelNotifications;
 
     private void RegisterClanHandlers()

@@ -186,6 +186,65 @@ try
     Expect(changes == 2, "unchanged grazing selection does not trigger another save");
     pets.Clear();
 
+    // Clan notification preferences use the now-routable Radiotower connection.
+    Call(player, "RegisterClanHandlers");
+    Expect(sending.HasHandler(ToggleClanNotification.TypeCode) &&
+           sending.HasHandler(GetClanNotificationEnabled.TypeCode),
+        "clan notification messages are registered on the player connection");
+
+    bool clanContextChanged = false;
+    player.ContextChanged += () => clanContextChanged = true;
+    ToggleClanNotification restoredClanNotifications = default;
+    uint clanNotificationReply = 0;
+    receiving.Recv(delegate(ToggleClanNotification msg, PacketHeader header)
+    {
+        restoredClanNotifications = msg;
+        clanNotificationReply = header.ReplyOf;
+    });
+    receiving.Recv(delegate(GetClanNotificationEnabled msg, PacketHeader header) { });
+    sending.StartReceive();
+
+    var clanNotificationSettings = new Dictionary<Shared.Chat.ChannelType, bool>
+    {
+        [Shared.Chat.ChannelType.Region] = true,
+        [Shared.Chat.ChannelType.Clan] = true,
+        [Shared.Chat.ChannelType.ClanWar] = false
+    };
+    receiving.Send(new ToggleClanNotification
+    {
+        ChannelNotificationsEnabled = clanNotificationSettings
+    });
+    var clanToggleDeadline = DateTime.UtcNow.AddSeconds(3);
+    while (!clanContextChanged && DateTime.UtcNow < clanToggleDeadline)
+    {
+        receiving.Process();
+        sending.Process();
+        Thread.Sleep(5);
+    }
+    Expect(clanContextChanged &&
+           context.ClanChannelNotifications[(int)Shared.Chat.ChannelType.Region] &&
+           context.ClanChannelNotifications[(int)Shared.Chat.ChannelType.Clan] &&
+           !context.ClanChannelNotifications[(int)Shared.Chat.ChannelType.ClanWar],
+        "clan notification toggle updates persistent player context");
+
+    // Simulate a fresh Player connection: discard the connection-local cache and
+    // require GetClanNotificationEnabled to restore the saved PlayerContext map.
+    Set(player, "_clanChannelNotifications", null);
+    receiving.Send(new GetClanNotificationEnabled());
+    var clanRestoreDeadline = DateTime.UtcNow.AddSeconds(3);
+    while (clanNotificationReply == 0 && DateTime.UtcNow < clanRestoreDeadline)
+    {
+        receiving.Process();
+        sending.Process();
+        Thread.Sleep(5);
+    }
+    Expect(clanNotificationReply != 0 &&
+           restoredClanNotifications.ChannelNotificationsEnabled != null &&
+           restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.Region] &&
+           restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.Clan] &&
+           !restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.ClanWar],
+        "clan notification settings restore on reconnect with a non-null response map");
+
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
     Set(manager, "_rng", new Random(7));
