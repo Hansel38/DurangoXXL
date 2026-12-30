@@ -72,6 +72,41 @@ try
     Expect(applicantContext.AppearPlayer.Member.ApplyingClanId == restoredClan.Id,
         "startup reconciliation restores pending clan application into the player cache");
 
+    // The clan founder must keep the leader role across a real player-save reload.
+    string founderSavePath = clanTempPath + ".founder.player";
+    var founderBeforeRestart = new PlayerContext();
+    founderBeforeRestart.Initialize(founderSavePath);
+    founderBeforeRestart.PlayerInfo.PlayerEntityId = "regression-founder";
+    founderBeforeRestart.Save();
+
+    var founderAfterPlayerLoad = PlayerContext.Load(founderSavePath);
+    Expect(founderAfterPlayerLoad != null,
+        "clan founder player save reloads before startup reconciliation");
+    reloadedClans.Reconcile(new[] { founderAfterPlayerLoad });
+    var founderAfterReconcileReload = PlayerContext.Load(founderSavePath);
+    Expect(founderAfterReconcileReload != null &&
+           founderAfterReconcileReload.AppearPlayer.Member.ClanId == restoredClan.Id &&
+           founderAfterReconcileReload.AppearPlayer.Member.ClanName == restoredClan.Name &&
+           founderAfterReconcileReload.AppearPlayer.Member.RoleId == ClanRecord.LeaderRoleId,
+        "startup reconciliation persists founder clan id, name, and leader role to the player save");
+
+    // A stale cached membership must not survive if the global registry no longer lists it.
+    var staleContext = new PlayerContext();
+    staleContext.Initialize(null);
+    staleContext.PlayerInfo.PlayerEntityId = "regression-unaffiliated";
+    AppearPlayer staleAppear = staleContext.AppearPlayer;
+    Member staleMember = staleAppear.Member;
+    staleMember.ClanId = restoredClan.Id;
+    staleMember.ClanName = restoredClan.Name;
+    staleMember.RoleId = ClanRecord.LeaderRoleId;
+    staleAppear.Member = staleMember;
+    staleContext.AppearPlayer = staleAppear;
+    reloadedClans.Reconcile(new[] { staleContext });
+    Expect(string.IsNullOrEmpty(staleContext.AppearPlayer.Member.ClanId) &&
+           string.IsNullOrEmpty(staleContext.AppearPlayer.Member.ClanName) &&
+           staleContext.AppearPlayer.Member.RoleId == -1,
+        "startup reconciliation clears stale clan cache for a character outside the registry");
+
     Expect(reloadedClans.Search("regression").Count() == 1,
         "clan search matches names case-insensitively");
 }
