@@ -59,7 +59,7 @@ Only the host installs Playit; players use ProjectDoorango normally. Generic TCP
 
 4. Leave **Proxy Protocol disabled**; Durango expects its original HTTP/game traffic. Record the public hostname and assigned port for each tunnel. The two public addresses may differ.
 5. **Required before proceeding:** the server must advertise the public gameplay hostname/port in its connection responses, use the public gateway URL for generated URLs, and accept requests using the gateway tunnel hostname. These settings are not available in the current bundled server/launcher. The existing `--public-host` flag alone does not handle separate public ports and hostnames.
-6. Once that support is implemented and tested, start the local server and keep both it and the Playit agent running. Friends enter `http://PUBLIC_GATEWAY_HOST:PUBLIC_GATEWAY_PORT` in **Overview → Join a server**, click **Use server**, then **Play**. Share the gateway address, not the gameplay address. Friends do not start a local server or install Playit.
+6. Once that support is implemented and tested, start the local server and keep both it and the Playit agent running. Friends enter `http://PUBLIC_GATEWAY_HOST:PUBLIC_GATEWAY_PORT` in the launcher's **Connect to server** field, click **Connect**, then **Play**. Share the gateway address, not the gameplay address. Friends do not start a local server or install Playit.
 7. Validate from a different internet connection: gateway availability alone is insufficient; login and entry into the game world must both succeed. Remote Playit gameplay has not yet been verified for this project.
 
 The launcher currently has no Playit configuration page. See [Playit's support documentation](https://playit.gg/support/) for agent and tunnel troubleshooting.
