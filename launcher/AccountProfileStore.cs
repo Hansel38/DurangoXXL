@@ -1,3 +1,4 @@
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -57,7 +58,7 @@ public sealed class AccountProfileStore
         if (!File.Exists(path))
         {
             AccountProfile initial = string.IsNullOrEmpty(configuredAccountKey)
-                ? NewProfile("This device", string.Empty, isDeviceIdentity: true)
+                ? NewProfile("This device", GenerateAccountKey(), isDeviceIdentity: true)
                 : NewProfile("Existing account", configuredAccountKey, isDeviceIdentity: false);
             vault.Profiles.Add(initial);
             vault.ActiveProfileId = initial.Id;
@@ -66,21 +67,45 @@ public sealed class AccountProfileStore
         }
 
         // A null active profile is an intentional signed-out state.
-        if (ActiveProfile == null) return;
+        AccountProfile? activeProfile = ActiveProfile;
+        if (activeProfile == null) return;
 
         if (string.IsNullOrEmpty(configuredAccountKey))
         {
-            if (!string.IsNullOrEmpty(ActiveProfile.AccountKey))
+            AccountProfile active = activeProfile;
+            if (string.IsNullOrEmpty(active.AccountKey))
             {
-                AccountProfile? device = vault.Profiles.FirstOrDefault(p => p.IsDeviceIdentity);
-                if (device == null)
-                {
-                    device = NewProfile("This device", string.Empty, isDeviceIdentity: true);
-                    vault.Profiles.Add(device);
-                }
-                vault.ActiveProfileId = device.Id;
+                // Migrate older empty "This device" profiles to a real server identity.
+                int activeIndex = vault.Profiles.FindIndex(p =>
+                    string.Equals(p.Id, active.Id, StringComparison.Ordinal));
+                vault.Profiles[activeIndex] = active with { AccountKey = GenerateAccountKey(), IsDeviceIdentity = true };
                 Save();
+                return;
             }
+
+            AccountProfile? device = vault.Profiles.FirstOrDefault(p => p.IsDeviceIdentity);
+            bool changed = false;
+            if (device == null)
+            {
+                device = NewProfile("This device", GenerateAccountKey(), isDeviceIdentity: true);
+                vault.Profiles.Add(device);
+                changed = true;
+            }
+            else if (string.IsNullOrEmpty(device.AccountKey))
+            {
+                int deviceIndex = vault.Profiles.FindIndex(p =>
+                    string.Equals(p.Id, device.Id, StringComparison.Ordinal));
+                device = device with { AccountKey = GenerateAccountKey() };
+                vault.Profiles[deviceIndex] = device;
+                changed = true;
+            }
+
+            if (!string.Equals(vault.ActiveProfileId, device.Id, StringComparison.Ordinal))
+            {
+                vault.ActiveProfileId = device.Id;
+                changed = true;
+            }
+            if (changed) Save();
             return;
         }
 
@@ -109,7 +134,7 @@ public sealed class AccountProfileStore
         if (vault.Profiles.Any(p => string.Equals(p.Name, normalized, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("A profile with that name already exists.");
 
-        string key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        string key = GenerateAccountKey();
         AccountProfile profile = NewProfile(normalized, key, isDeviceIdentity: false);
         vault.Profiles.Add(profile);
         Save();
@@ -142,6 +167,9 @@ public sealed class AccountProfileStore
         if (key.Length > 128 || key.Any(c => !char.IsLetterOrDigit(c) && c != '-' && c != '_'))
             throw new InvalidOperationException("Account key contains unsupported characters.");
     }
+
+    private static string GenerateAccountKey() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
     private string NextImportedName()
     {
