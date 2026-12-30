@@ -68,7 +68,7 @@ public partial class MainWindow : Window
         GatewaySummary.Text = prefs.Gateway;
         ServerStatus.Text = service.OwnsServer ? "Running" : service.ServerInstalled ? "Ready to start" : "Not installed";
         ServerHint.Text = service.OwnsServer ? "Started by this launcher" : "Your own world, on this PC";
-        PlayButton.IsEnabled = !busy;
+        PlayButton.IsEnabled = !busy && (!service.GameInstalled || accounts.ActiveProfile != null);
         StartButton.IsEnabled = !busy && !service.OwnsServer && service.GameInstalled && !service.GameRunning;
         StopButton.IsEnabled = !busy && service.OwnsServer;
         RemoteGatewayInput.IsEnabled = !busy && !service.OwnsServer && !service.GameRunning;
