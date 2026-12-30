@@ -8,40 +8,23 @@ using Shared.Chat;
 namespace Durango.Online;
 
 // ═══════════════════════════════════════════════════════════════════════════════════
-//  แคลน (Clan / "부족" = เผ่า) — คำสั่งจัดการเผ่าทั้งชุดที่ฝั่งเกมยิงเข้ามา
+// Clan runtime handlers.
 //
-//  ═══ ทำไมเซิร์ฟนี้ยังมี "เผ่าจริง" ไม่ได้ ═══
-//  ข้อมูลเผ่าของ NEXON **ไม่ได้เดินทางมาทางสาย TCP ของเกมเลย** ตัวเผ่าถูกดึงผ่าน HTTP gateway:
-//    client/ClanSystem.cs:116-140  RequestClanInfo → GET {GatewayUrl}/clans/{id}?detail
-//    client/ClanSystem.cs:155-185  ค้นหาเผ่า        → GET {GatewayUrl}/clans?keyword=...
-//    client/ClanSystem.cs:217-239  RequestPlayerClan → ถาม /clans ด้วย ClanId ของตัวละคร
-//  สาย TCP มีแต่ "คำสั่ง" (สร้าง/เข้า/ออก/เตะ) แล้วฝั่งเกมจะไปโหลดผลลัพธ์จาก gateway ต่อเสมอ
-//  ⇒ server/Core/Gateway.cs ของเราไม่มีเส้น /clans และ PlayerContext ไม่มีที่เก็บเผ่า
-//    ⇒ ต่อให้ตอบ OK ให้ MakeClan/JoinClan ฝั่งเกมก็จะได้เผ่ากลับมาเป็น null อยู่ดี
-//      (client/ClanSystem.cs:263-293 UpdateLocalplayerMember: หาตัวเองในเผ่าไม่เจอ = ล้าง Clan ทิ้ง)
-//    ⇒ ตอบ OK = โกหกผู้เล่น (ขึ้นป้าย "สร้างเผ่าสำเร็จ" ที่ ClanSystem.cs:543 แล้วไม่มีเผ่าจริง)
-//  ⇒ ทุกคำสั่งที่เป็น "การกระทำ" ในไฟล์นี้จึงตอบ Abort พร้อมข้อความ ไม่ใช่เงียบและไม่ใช่ OK
+// HTTP read models are served by Gateway (/clans and /clans/{id}) from the shared
+// ClanRegistry. The registry is persisted once per cluster, not inside WorldContext,
+// because players can belong to the same clan while standing on different islands.
 //
-//  ═══ ฝั่งเกมแปลผลลัพธ์ยังไง (ทั้งสองทางมอง Abort = ล้มเหลว ตรงกัน) ═══
-//    - client/Durango.Network/Packet.cs:90-101  IsSuccess → 1022(Error)/1024(Abort)/3650(TimedOut) = ล้มเหลว
-//    - client/ClanSystem.cs:479-482             HandleResult → สำเร็จ = TypeCode 1231 (OK) เท่านั้น
-//  ⚠️ Abort ต้องมี Text เสมอ — client/GameManager.cs:309-312 DefaultAbortHandler เรียก
-//     LimitText(msg.Text) ทันที ถ้า Text เป็น null ฝั่งเกมแครช (nil → UnpackGettext คืน null)
-//     ตรวจแล้วว่าส่งเป็นสตริงเปล่า ๆ ได้ ไม่ต้องเป็น msgid: client/LocalizeSystem.cs:583-586
-//     รับ UnderlyingType == string ตรง ๆ
+// Implemented TCP actions in this first phase:
+//   create, apply, approve/reject application, leave, kick, rename, edit notice/intro,
+//   and assign an existing role. Role permissions are checked on the server.
 //
-//  ═══ 3 ตัวท้าย (แจ้งเตือน/สมัครช่องแชทเผ่า) มาทาง Radiotower ═══
-//  Gateway /entry ส่ง radiotower_addresses แล้ว (Core/Gateway.cs) โดยชี้มาที่พอร์ตเกมเดียวกัน
-//  GameServer แยก Tune ออกจาก gameplay Auth และผูก RadiotowerSession กับ Player ที่ยืนยันแล้ว
-//  ⇒ ToggleClanNotification · GetClanNotificationEnabled · ResubscribeClanChannel มาถึง
-//     handler ในไฟล์นี้ได้จริง; การล็อกอินล่าสุดยืนยัน [radiotower] Terautentikasi ใน runtime log
-//  เรายังใช้ TCP connection เดียวต่อผู้เล่น ไม่ได้เปิด process/port Radiotower แยกแบบ NEXON
+// Advanced features not yet enabled:
+//   invites, custom role definitions/order, emblems, clan fund donations, clan rewards,
+//   clan research, clan-only chat routing, war and emblem cooldown rules.
 //
-//  ℹ️ ข้อมูลจริงที่มี: server/data/assets/clan.json มีแค่ level_thresholds + level_rewards
-//     (ของฝั่ง client ใช้คำนวณแถบ exp เผ่า — client/ClanSystem.cs:363-383) **ไม่มี** ค่าสร้างเผ่า
-//     ไม่มีคลังเงินเผ่า ไม่มีรายชื่อสมาชิก ⇒ ไม่มีอะไรให้เอามาตอบเป็นข้อมูลจริงได้เลย
-//  ℹ️ ต้นฉบับเซิร์ฟจำลองของ NEXON (nexonSRC/Durango.Offline/Player.cs) ไม่มีคำว่า Clan สักตัว
-//     — ระบบเผ่าเป็นของโหมด Online ล้วน ๆ จึงไม่มีสไตล์ต้นฉบับให้ลอก
+// The client DLL does not specify a clan creation price or capacity policy. Creation is
+// explicitly free in this server build; capacity 20 is a configurable-later server policy,
+// not a value inferred from the original client.
 // ═══════════════════════════════════════════════════════════════════════════════════
 
 public partial class Player
@@ -412,6 +395,12 @@ public partial class Player
         //    ⇒ ส่ง _Costs = null ได้ ตัว Pack แปลงเป็น map ขนาด 0 ให้ (Messages/Costs.cs:23-27)
         // หมายเหตุ: ClanSystem.GetClanFund ยิงเฉพาะตอน PlayerClan != null ⇒ ในทางปฏิบัติ
         //           ยังมาไม่ถึงจนกว่าจะมีเผ่าจริง แต่ลงทะเบียนไว้ให้ครบชนิด
+        // Creation is free in this server build, so the matching cost query returns an empty Costs map.
+        _connection.Recv(delegate(GetClanCreationCosts msg, PacketHeader header)
+        {
+            Send(new Costs(), header.Seq);
+        });
+
         _connection.Recv(delegate(GetClanFund msg, PacketHeader header)
         {
             Send(new Costs(), header.Seq);
