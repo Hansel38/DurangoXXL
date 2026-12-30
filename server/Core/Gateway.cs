@@ -95,6 +95,8 @@ public class Gateway
         _webServer = new WebServer(port);
         _webServer.BackgroundRoutes.Add("/auth/register");
         _webServer.BackgroundRoutes.Add("/auth/login");
+        _webServer.BackgroundRoutes.Add("/auth/me");
+        _webServer.BackgroundRoutes.Add("/auth/logout");
         RegisterRoutes();
     }
 
@@ -967,7 +969,7 @@ public class Gateway
             ["email"] = session.Email,
             ["session_token"] = session.SessionToken,
             ["game_account_key"] = session.GameAccountKey,
-            ["expires_in_seconds"] = 30L * 24 * 60 * 60
+            ["expires_in_seconds"] = AccountAuthStore.SessionLifetimeSeconds
         }.ToString());
 
     private static WebServer.Response AuthError(HttpStatusCode status, string code, string message) =>
