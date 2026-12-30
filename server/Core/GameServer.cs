@@ -29,6 +29,8 @@ public class GameServer
 
     private readonly Dictionary<Connection, string> _connectionDict = new();
 
+    private readonly Dictionary<string, Player> _playersByEntityId = new(StringComparer.Ordinal);
+
     private readonly Dictionary<string, string> _sessionTokens = new();
 
     /// <summary>
@@ -206,6 +208,17 @@ public class GameServer
     [CanBeNull]
     public PlayerContext GetPlayerContext(string entityId) => _playerContexts.Get(entityId);
 
+    /// <summary>Push a player's updated Member and prompt the client's clan cache to refresh.</summary>
+    public void SendClanMemberUpdate(string entityId, Member member)
+    {
+        if (string.IsNullOrEmpty(entityId) ||
+            !_playersByEntityId.TryGetValue(entityId, out Player player))
+            return;
+
+        player.Send(member);
+        player.Send(new ClanInfoUpdated());
+    }
+
     /// <summary>
     /// เพดานจำนวนสายที่เปิดค้างพร้อมกัน — **ค่าของเรา**
     ///
@@ -347,7 +360,13 @@ public class GameServer
                 connection.Send(default(OK), readyHeader.Seq);
                 bool flag = playerContext.EntityId == text;
                 World playerWorld = WorldOf(playerContext);
-                Player player = new(text, connection, playerWorld, playerContext, flag, Clans, GetPlayerContext);
+                Player player = new(text, connection, playerWorld, playerContext, flag, Clans, GetPlayerContext, SendClanMemberUpdate);
+                _playersByEntityId[text] = player;
+                player.Closed += delegate
+                {
+                    if (_playersByEntityId.TryGetValue(text, out Player active) && ReferenceEquals(active, player))
+                        _playersByEntityId.Remove(text);
+                };
                 if (flag)
                 {
                     player.ContextChanged += delegate
