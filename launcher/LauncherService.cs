@@ -145,7 +145,7 @@ public sealed class LauncherService : IDisposable
     public static string UpdateAccountKey(string content, string accountKey)
     {
         AccountProfileStore.ValidateAccountKey(accountKey, allowEmpty: true);
-        var lines = content.Replace("\\r\\n", "\\n").Split('\\n').ToList();
+        var lines = content.Replace("\r\n", "\n").Split('\n').ToList();
         lines.RemoveAll(line => line.TrimStart().StartsWith("account=", StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrEmpty(accountKey)) lines.Add("account=" + accountKey);
         return string.Join(Environment.NewLine, lines) + Environment.NewLine;
