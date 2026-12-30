@@ -25,7 +25,7 @@ Passwords are not written to launcher preferences, logs, `offserver.txt`, or the
 
 The launcher stores only the current server URL, a random launcher session token, and a separate random game access key. That small session record is protected with Windows DPAPI for the current Windows user in:
 
-`%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat`
+`%LOCALAPPDATA%\ProjectDoorango\auth-session.v1.dat`
 
 The game access key is also written to `game/offserver.txt` because the Durango client reads its `account=` setting when it calls the existing game API. It is not the account ID or password. Keep `offserver.txt` private.
 
@@ -52,7 +52,7 @@ Sessions expire after 30 days. Each successful login creates a separate session,
 
 Plain HTTP is allowed only for loopback development/testing (for example, `http://127.0.0.1:8190`). Account registration, login, account-list requests, and game-session creation from remote clients require HTTPS.
 
-For public hosting, put a TLS reverse proxy such as Caddy in front of the server's HTTP gateway on the same machine. Expose HTTPS publicly; restrict direct access to the backend HTTP gateway to localhost/the proxy. Configure the launcher gateway as the HTTPS URL so the Durango client also uses HTTPS for its gateway requests. The gameplay TCP port remains a separate service and must be exposed according to the server's network configuration.
+For public hosting, put a TLS reverse proxy such as Caddy in front of the server's HTTP gateway on the same machine. Expose HTTPS publicly; restrict direct access to the backend HTTP gateway to localhost/the proxy. The proxy must pass the original `Host` and set `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Forwarded-For`; Gateway trusts these forwarded origin headers only when the immediate TCP peer is loopback. This lets `/knock` return HTTPS asset URLs instead of leaking the backend HTTP origin. Configure the launcher gateway as the HTTPS URL so the Durango client also uses HTTPS for its gateway requests. The gameplay TCP port remains a separate service and must be exposed according to the server's network configuration.
 
 Email verification and password-reset flows are not part of this first account-authentication implementation.
 
