@@ -31,7 +31,16 @@ public partial class MainWindow : Window
         prefs = service.LoadPreferences();
         ServerAddressInput.Text = prefs.Gateway;
 
-        activeSession = authSessions.Load();
+        try
+        {
+            activeSession = authSessions.Load();
+        }
+        catch (InvalidOperationException error)
+        {
+            activeSession = null;
+            MessageBox.Show(this, error.Message, "Saved account session", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
         if (!preview && activeSession != null &&
             string.Equals(LauncherService.NormalizeGateway(activeSession.Gateway),
                 LauncherService.NormalizeGateway(prefs.Gateway), StringComparison.OrdinalIgnoreCase) &&
@@ -232,7 +241,7 @@ public partial class MainWindow : Window
                 prefs = new Preferences(gateway, false);
                 ServerAddressInput.Text = gateway;
                 OperationText.Text = "Account registered.";
-                Log("Registered server account: " + activeAccountId);
+                Log("Server account registration succeeded.");
             });
         }
         finally
@@ -266,7 +275,7 @@ public partial class MainWindow : Window
                 prefs = new Preferences(gateway, false);
                 ServerAddressInput.Text = gateway;
                 OperationText.Text = "Signed in.";
-                Log("Signed in to server account: " + activeAccountId);
+                Log("Server account login succeeded.");
             });
         }
         finally
