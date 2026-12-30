@@ -118,8 +118,6 @@ internal static class LauncherChecks
             var authSessionStore = new LauncherAuthSessionStore(authSessionPath);
             var authSession = new LauncherAccountSession(
                 "http://127.0.0.1:8190",
-                "test-player",
-                "test-player@example.test",
                 new string('a', 64),
                 new string('b', 64));
             authSessionStore.Save(authSession);
