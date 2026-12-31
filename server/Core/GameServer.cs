@@ -34,6 +34,10 @@ public class GameServer
     // Shared by every online player and every loaded island in this cluster.
     private readonly PartyRegistry _partyRegistry = new();
 
+    private bool _shuttingDown;
+
+    private double _nextPartyExpiryCheckAt;
+
     private readonly Dictionary<string, string> _sessionTokens = new();
 
     /// <summary>
@@ -79,6 +83,7 @@ public class GameServer
 
     public void Close()
     {
+        _shuttingDown = true;
         try
         {
             _listener.Close();
@@ -103,6 +108,14 @@ public class GameServer
         }
         DropStaleUnauthenticated();
         if (Worlds != null) Worlds.ProcessAll(); else World.Process();
+
+        double now = Gauge.CurrentTime;
+        if (now >= _nextPartyExpiryCheckAt)
+        {
+            _nextPartyExpiryCheckAt = now + 1.0;
+            PartyRegistry.OperationResult expiredInvitations = _partyRegistry.ExpireInvitations();
+            PublishPartyUpdates(expiredInvitations.AffectedEntityIds);
+        }
     }
 
     /// <summary>
@@ -389,7 +402,7 @@ public class GameServer
                     {
                         _playersByEntityId.Remove(text);
                         PartyRegistry.OperationResult cleanup = _partyRegistry.RemoveDisconnected(text);
-                        PublishPartyUpdates(cleanup.AffectedEntityIds);
+                        if (!_shuttingDown) PublishPartyUpdates(cleanup.AffectedEntityIds);
                     }
                 };
                 if (flag)
