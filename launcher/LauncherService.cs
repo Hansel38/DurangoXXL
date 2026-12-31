@@ -107,7 +107,6 @@ public sealed class LauncherService : IDisposable
         string resolvedPath = ResolveDirectoryPath(fullPath);
 
         if (string.Equals(resolvedPath, Path.GetFullPath(Root), StringComparison.OrdinalIgnoreCase) ||
-            IsSameOrInside(resolvedPath, Root) ||
             IsSameOrInside(resolvedPath, Server) || IsSameOrInside(ResolveDirectoryPath(Server), resolvedPath) ||
             IsSameOrInside(resolvedPath, State) || IsSameOrInside(ResolveDirectoryPath(State), resolvedPath) ||
             IsSameOrInside(Root, resolvedPath))
