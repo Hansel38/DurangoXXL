@@ -736,6 +736,7 @@ try
     var chatPartyRegistry = new PartyRegistry();
     chatService.Register(sending, chatContextA, chatPartyRegistry, null, pc => pc.RegionId);
     chatService.Register(chatPeerServer, chatContextB, chatPartyRegistry, null, pc => pc.RegionId);
+    chatPeerServer.StartReceive();
 
     SayInExclusiveChannel senderEcho = default;
     SayInExclusiveChannel peerEcho = default;
