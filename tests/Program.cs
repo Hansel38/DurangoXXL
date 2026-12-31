@@ -72,6 +72,9 @@ Expect(partyRegistry.RemoveDisconnected("party-member-1").Success &&
        partyRegistry.GetFor("party-member-3").Party.LeaderEntityId == "party-member-3",
     "disconnecting the leader promotes the oldest accepted online member");
 Expect(partyRegistry.RemoveDisconnected("party-member-3").Success &&
+       partyRegistry.GetFor("party-member-4").Party.LeaderEntityId == "party-member-4",
+    "disconnecting a promoted leader promotes the next accepted member");
+Expect(partyRegistry.RemoveDisconnected("party-member-4").Success &&
        partyRegistry.GetFor("party-member-4").Party == null,
     "disconnecting the final accepted member dissolves the party cleanly");
 
