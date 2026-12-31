@@ -49,6 +49,8 @@ try
         "server registration creates a session and game key without returning a password");
     Expect(authStore.ResolveOwnerKey(registered.GameAccountKey) == legacyKey,
         "registered account adopts the existing character owner key");
+    // Release pooled SQLite handles before inspecting the database/WAL files on Windows.
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     string authStorageText = string.Join(
         Environment.NewLine,
         Directory.GetFiles(authTempDir).Select(file => Encoding.UTF8.GetString(File.ReadAllBytes(file))));
