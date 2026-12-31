@@ -16,7 +16,7 @@ The launcher has a single home screen inspired by the supplied RO3Emu reference:
 
 The launcher manages each selected client's `offserver.txt` internally. It is not presented as a settings screen or file editor. The selected `account=` identity and `gateway=` address are preserved when that client is updated.
 
-Use **Browse** under **Client folder** to select a client installation or an empty destination folder. An existing installation must contain `DurangoV2.exe`, `UnityPlayer.dll`, and `DurangoV2_Data`; an empty folder is populated when **Install game** runs. The default remains `<root>\\game`.
+Use **Browse** under **Client folder** to select a client installation or an empty destination folder for the current launcher process. An existing installation must contain `DurangoV2.exe`, `UnityPlayer.dll`, and `DurangoV2_Data`; an empty folder is populated when **Install game** runs. The default remains `<root>\\game`. For a repeatable second launcher instance, pass its folder using `--client` (for example, in a shortcut); client selection is deliberately not stored in one shared project-wide setting.
 
 For an existing client folder, pass its parent directory with `--root`. To select a different client installation, use `--client` with the full client folder path:
 
