@@ -64,7 +64,8 @@ public sealed class ChatService
                 else
                 {
                     int offset = request.Offset ?? 0;
-                    int limit = Math.Clamp(request.Limit ?? DefaultHistoryPageSize, 1, MaximumHistoryPerChannel);
+                    int requestedLimit = request.Limit.HasValue ? request.Limit.Value : DefaultHistoryPageSize;
+                    int limit = Math.Clamp(requestedLimit, 1, MaximumHistoryPerChannel);
                     int end = Math.Max(0, history.Count - offset);
                     int start = Math.Max(0, end - limit);
                     logs = history.Skip(start).Take(end - start).ToArray();
