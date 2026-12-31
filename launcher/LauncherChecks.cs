@@ -32,6 +32,23 @@ internal static class LauncherChecks
         {
             using var service = new LauncherService(root, _ => { });
             Directory.CreateDirectory(service.Game);
+
+            string secondaryClientDirectory = Path.Combine(root, "client-secondary");
+            using (var secondaryClient = new LauncherService(root, _ => { }, secondaryClientDirectory))
+            {
+                Check(Path.GetFullPath(secondaryClient.Game) == Path.GetFullPath(secondaryClientDirectory),
+                    "launcher accepts an explicit client folder");
+                Check(service.ClientState != secondaryClient.ClientState,
+                    "different client folders receive independent install state and backups");
+                Check(service.AuthSessionPath != secondaryClient.AuthSessionPath,
+                    "different client folders receive independent encrypted login-session stores");
+                await Reject(() =>
+                {
+                    secondaryClient.SetClientDirectory(secondaryClient.Server);
+                    return Task.CompletedTask;
+                }, "client folder selector rejects the server directory");
+            }
+
             string config = "# keep comment\r\naccount=keep-this-key\r\nname=My world\r\ngateway=http://old:80\r\ngateway=http://duplicate:80\r\n";
             File.WriteAllText(Path.Combine(service.Game, "offserver.txt"), config);
             service.SavePreferences(new("http://127.0.0.1:8190", true));
@@ -136,6 +153,24 @@ internal static class LauncherChecks
             authSessionStore.Clear();
             Check(!File.Exists(authSessionPath) && authSessionStore.Load() == null,
                   "client logout clears the cached server session");
+
+            var instanceSessionStoreA = new LauncherAuthSessionStore(service.AuthSessionPath);
+            using var secondClientForSessions = new LauncherService(root, _ => { }, Path.Combine(root, "client-session-b"));
+            var instanceSessionStoreB = new LauncherAuthSessionStore(secondClientForSessions.AuthSessionPath);
+            try
+            {
+                var sessionA = new LauncherAccountSession("http://127.0.0.1:8190", new string('c', 64), new string('d', 64));
+                var sessionB = new LauncherAccountSession("http://127.0.0.1:8190", new string('e', 64), new string('f', 64));
+                instanceSessionStoreA.Save(sessionA);
+                instanceSessionStoreB.Save(sessionB);
+                Check(instanceSessionStoreA.Load() == sessionA && instanceSessionStoreB.Load() == sessionB,
+                    "two client folders keep independent login sessions without overwriting each other");
+            }
+            finally
+            {
+                instanceSessionStoreA.Clear();
+                instanceSessionStoreB.Clear();
+            }
             LauncherService.EnsureSecureAccountGateway("http://127.0.0.1:8190");
             Check(true, "localhost account authentication permits HTTP for development");
             await Reject(() => { LauncherService.EnsureSecureAccountGateway("http://example.com"); return Task.CompletedTask; },
@@ -324,7 +359,7 @@ internal static class LauncherChecks
             await ServeFixture(clientBytes, url => service.InstallClientAsync(snapshot with { Url = url }, new(), progress, CancellationToken.None));
             Check(service.GameInstalled && service.InstalledVersion() == revision, "complete repository download, verify, extract and install flow");
             Check(File.ReadAllText(Path.Combine(service.Game, "offserver.txt")).Contains("account=keep-this-key"), "downloaded client config cannot replace the existing account");
-            Check(Directory.GetFiles(Path.Combine(service.State, "backups"), "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder");
+            Check(Directory.GetFiles(Path.Combine(service.ClientState, "backups"), "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder");
             Check(!Directory.EnumerateFileSystemEntries(Path.Combine(service.State, "staging")).Any(), "successful installation cleans staging");
             await service.InstallServerAsync(progress, CancellationToken.None, snapshot);
             Check(service.ServerInstalled, "server installation reuses the client archive without another download");

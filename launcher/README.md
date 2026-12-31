@@ -14,15 +14,17 @@ The launcher has a single home screen inspired by the supplied RO3Emu reference:
 - **Connect:** tests the gateway's `/knock` endpoint and saves the selected server address.
 - **Play:** installs the client when missing. If the selected gateway is localhost and the server is stopped, Play installs the server files if needed, starts the server, and then launches the client. Remote servers must already be online.
 
-The launcher manages `game/offserver.txt` internally. It is not presented as a settings screen or file editor. The selected `account=` identity and `gateway=` address are preserved when the client is updated.
+The launcher manages each selected client's `offserver.txt` internally. It is not presented as a settings screen or file editor. The selected `account=` identity and `gateway=` address are preserved when that client is updated.
 
-For an existing client folder, pass its parent directory with `--root`. Example:
+Use **Browse** under **Client folder** to select a client installation or an empty destination folder for the current launcher process. An existing installation must contain `DurangoV2.exe`, `UnityPlayer.dll`, and `DurangoV2_Data`; an empty folder is populated when **Install game** runs. The default remains `<root>\\game`. For a repeatable second launcher instance, pass its folder using `--client` (for example, in a shortcut); client selection is deliberately not stored in one shared project-wide setting.
+
+For an existing client folder, pass its parent directory with `--root`. To select a different client installation, use `--client` with the full client folder path:
 
 ```powershell
-ProjectDoorango.exe --root "E:\\Durango\\Resource"
+ProjectDoorango.exe --root "E:\\Durango\\DurangoXXL" --client "E:\\Durango\\DurangoXXL-Client2"
 ```
 
-This expects the client executable at `<root>\\game\\DurangoV2.exe`. The launcher can connect to a server running outside that root; it does not need to own the server.
+This lets separate launcher processes use different client folders while sharing the same local server. Each folder gets its own `offserver.txt`, install-version/backup state, and encrypted login-session cache. The original default client continues to use the existing session-cache location. Launching two clients still depends on the Durango executable permitting two concurrent processes; the launcher does not patch or bypass a game-level single-instance restriction.
 
 No separate .NET installation is required for players. Git checkouts use a local source build and require the .NET 9 SDK. Put the launcher in a writable folder, outside Program Files. Client backups consume disk space and are retained for manual recovery.
 
@@ -32,7 +34,7 @@ Local preferences, logs, downloads and backups live in `.launcher/`, which is ex
 
 Accounts are registered and authenticated by the server. Registration requires an Account ID, password, and email address. Subsequent login requires only the Account ID and password; email is not part of the login form. The server stores a salted PBKDF2-HMAC-SHA256 password hash and a stable owner key for character-save ownership. Each login creates a separate revocable launcher session and game access key.
 
-The launcher stores the session token and game access key in a Windows DPAPI-protected file at `%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat`. At startup it verifies the session with `/auth/me` and retrieves the account identity from the server. The game access key is also written to `game/offserver.txt` because the Durango client reads its `account=` setting. Keep the game folder private and do not share `offserver.txt`.
+The launcher stores the session token and game access key in Windows DPAPI-protected files. The default client retains the existing `%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat` path; additional client folders use `%LOCALAPPDATA%\\ProjectDoorango\\instances\\<client-id>\\auth-session.v1.dat`. At startup it verifies the selected session with `/auth/me` and retrieves the account identity from the server. The game access key is written only to the selected client's `offserver.txt` because the Durango client reads its `account=` setting. Keep each game folder private and do not share `offserver.txt`.
 
 ## Limitations
 
@@ -57,7 +59,7 @@ launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --server-smoke launcher-
 launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --download-smoke launcher-download-smoke.log
 ```
 
-The 43 self-checks exercise settings preservation, unsafe/duplicate ZIP paths, extraction cancellation, successful/failed installation swaps, checksums, Git blob verification, the complete download/install path using a local HTTP fixture, shared archive reuse, and installation rollback behavior.
+The 48 self-checks exercise client-folder selection and per-client session isolation, settings preservation, unsafe/duplicate ZIP paths, extraction cancellation, successful/failed installation swaps, checksums, Git blob verification, the complete download/install path using a local HTTP fixture, shared archive reuse, and installation rollback behavior.
 
 The server smoke check copies source/data into a temporary directory, downloads the published runtime and starts a real server on isolated ports, verifies readiness, requests graceful shutdown, and checks live ProjectDoorango commit metadata. It does not touch existing player saves. The download smoke check fetches the real repository archive, installs the client and server in isolation, verifies every installed repository file, and retains the archive in the normal download cache. Existing gameplay regressions also pass.
 

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -11,7 +12,7 @@ namespace ProjectDoorango;
 public partial class MainWindow : Window
 {
     readonly LauncherService service;
-    readonly LauncherAuthSessionStore authSessions;
+    LauncherAuthSessionStore authSessions;
     LauncherAccountSession? activeSession;
     string? activeAccountId;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(8) };
@@ -22,14 +23,15 @@ public partial class MainWindow : Window
     bool busy, refreshing, closing, allowClose;
     readonly bool preview;
 
-    public MainWindow(string root, bool preview = false)
+    public MainWindow(string root, bool preview = false, string? clientDirectory = null)
     {
         InitializeComponent();
         this.preview = preview;
-        service = new LauncherService(root, Log);
-        authSessions = new LauncherAuthSessionStore();
+        service = new LauncherService(root, Log, clientDirectory);
+        authSessions = new LauncherAuthSessionStore(service.AuthSessionPath);
         prefs = service.LoadPreferences();
         ServerAddressInput.Text = prefs.Gateway;
+        ClientDirectoryInput.Text = service.Game;
 
         try
         {
@@ -111,6 +113,7 @@ public partial class MainWindow : Window
         LogoutButton.IsEnabled = !busy && !service.GameRunning && signedIn;
         ConnectButton.IsEnabled = !busy && !service.GameRunning;
         ServerAddressInput.IsEnabled = !busy && !service.GameRunning;
+        BrowseClientButton.IsEnabled = !busy && !service.GameRunning;
     }
 
     void SetServerStatus(bool online, string message)
@@ -120,6 +123,49 @@ public partial class MainWindow : Window
         ServerStatusDot.Fill = online
             ? new SolidColorBrush(Color.FromRgb(48, 151, 107))
             : new SolidColorBrush(Color.FromRgb(190, 133, 87));
+    }
+
+    async void ChooseClientDirectory(object sender, RoutedEventArgs e)
+    {
+        if (busy || service.GameRunning) return;
+
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Select a Durango client folder",
+            InitialDirectory = Directory.Exists(service.Game) ? service.Game : service.Root,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            service.SetClientDirectory(dialog.FolderName);
+            activeSession = null;
+            activeAccountId = null;
+            authSessions = new LauncherAuthSessionStore(service.AuthSessionPath);
+            activeSession = authSessions.Load();
+            prefs = service.LoadPreferences();
+            ServerAddressInput.Text = prefs.Gateway;
+            ClientDirectoryInput.Text = service.Game;
+
+            if (!preview && activeSession != null &&
+                string.Equals(LauncherService.NormalizeGateway(activeSession.Gateway),
+                    LauncherService.NormalizeGateway(prefs.Gateway), StringComparison.OrdinalIgnoreCase) &&
+                !service.GameRunning &&
+                !string.Equals(service.ReadAccountKey(), activeSession.GameAccountKey, StringComparison.Ordinal))
+                service.SaveAccountKey(activeSession.GameAccountKey);
+
+            UpdateControls();
+            OperationText.Text = service.GameInstalled ? "Client folder selected." : "Selected folder is ready for client installation.";
+            Log("Selected client folder: " + service.Game);
+
+            await VerifySavedSession();
+            await RefreshStatus();
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            MessageBox.Show(this, error.Message, "Client folder", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     async Task RefreshStatus()

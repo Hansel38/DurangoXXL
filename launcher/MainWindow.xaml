@@ -138,6 +138,15 @@
                          FontSize="12" Margin="9,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
           </Border>
+          <TextBlock Text="CLIENT FOLDER" FontSize="10" FontWeight="Bold"
+                     Foreground="#7784A4" Margin="0,22,0,8"/>
+          <Grid Width="560" HorizontalAlignment="Left">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="ClientDirectoryInput" Height="42" IsReadOnly="True"
+                     FontSize="11" ToolTip="Selected Durango client installation folder" Margin="0,0,10,0"/>
+            <Button x:Name="BrowseClientButton" Grid.Column="1" Content="Browse"
+                    Click="ChooseClientDirectory" Padding="18,8"/>
+          </Grid>
         </StackPanel>
       </Grid>
     </Border>
