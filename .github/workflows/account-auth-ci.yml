@@ -31,7 +31,7 @@ jobs:
         run: dotnet restore .\launcher\ProjectDoorango.Launcher.csproj
 
       - name: Build guarded character-owner migration tool
-        run: dotnet build .\\tools\\CharacterOwnerMigration\\CharacterOwnerMigration.csproj -c Release
+        run: dotnet build .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release
 
       - name: Build server and regression checks
         run: dotnet build .\tests\RegressionChecks.csproj -c Release --no-restore
