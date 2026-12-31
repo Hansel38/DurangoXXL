@@ -1169,32 +1169,35 @@ public partial class Player
     /// offered for a live CharacterBehavior target, and the client checks
     /// PartySystem.CanInvite before sending InviteIntoParty.
     /// </summary>
-    private Touched BuildPlayerTouchResponse(Messages.Touch touch)
+    private bool TryBuildPlayerTouchResponse(Messages.Touch touch, out Touched response)
     {
+        response = default;
         if (string.IsNullOrWhiteSpace(touch.EntityId) ||
             string.Equals(touch.EntityId, EntityId, StringComparison.Ordinal))
-            return null;
+            return false;
 
         Player target = _resolveOnlinePlayer?.Invoke(touch.EntityId);
-        if (target == null || !ReferenceEquals(target._world, _world)) return null;
+        if (target == null || !ReferenceEquals(target._world, _world) || target._context == null)
+            return false;
 
-        Movement[] movements = target._context?.AppearPlayer.Move.Movements;
+        Movement[] movements = target._context.AppearPlayer.Move.Movements;
         if (movements == null || movements.Length == 0 ||
             movements[0].Path == null || movements[0].Path.Length == 0)
-            return null;
+            return false;
 
         WorldPosition position = movements[0].Path[0].Position;
         var targetTile = new Point2(
             (int)Math.Floor(position.x / 200f),
             (int)Math.Floor(position.y / 200f));
-        if (!IsWithinTiles(targetTile, PlayerInteractionReachTiles)) return null;
+        if (!IsWithinTiles(targetTile, PlayerInteractionReachTiles)) return false;
 
-        return new Touched
+        response = new Touched
         {
             EntityId = target.EntityId,
             EntityName = "PC",
             Interactions = new[] { InvitePartyInteractionId }
         };
+        return true;
     }
 
     private void HandleTouchMsg(Messages.Touch touch, uint seq)
@@ -1202,8 +1205,7 @@ public partial class Player
         // Player entities are not artifacts or natural objects. Handle them
         // before the EntityType==0 early return so the client receives its
         // registered player interaction instead of an empty/no response.
-        Touched playerResponse = BuildPlayerTouchResponse(touch);
-        if (playerResponse != null)
+        if (TryBuildPlayerTouchResponse(touch, out Touched playerResponse))
         {
             Send(playerResponse, seq);
             OnContextChanged();
