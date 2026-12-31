@@ -468,9 +468,10 @@ public partial class Player
         });
         _connection.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
         {
-            string error = _chatService?.Publish(_context, msg, _partyRegistry, _clanRegistry,
-                context => string.IsNullOrWhiteSpace(context?.RegionId) ? _world.TerrainId : context.RegionId)
-                ?? "Chat service is unavailable.";
+            string error = _chatService == null
+                ? "Chat service is unavailable."
+                : _chatService.Publish(_context, msg, _partyRegistry, _clanRegistry,
+                    context => string.IsNullOrWhiteSpace(context?.RegionId) ? _world.TerrainId : context.RegionId);
             if (error != null)
                 Send(new Messages.Abort { Text = error }, header.Seq);
         });
