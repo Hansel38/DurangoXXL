@@ -62,7 +62,7 @@ public sealed class SocialRegistry
 
             foreach (string key in Friends.Keys.ToArray())
             {
-                if (string.IsNullOrWhiteSpace(key) || !Enum.IsDefined(typeof(FriendType), Friends[key]))
+                if (string.IsNullOrWhiteSpace(key) || !Enum.IsDefined(typeof(Shared.Player.FriendType), Friends[key]))
                     Friends.Remove(key);
             }
 
@@ -159,9 +159,9 @@ public sealed class SocialRegistry
         lock (_gate)
         {
             SocialProfile profile = FindOrEmpty(entityId);
-            var friends = new Dictionary<string, FriendType>(StringComparer.Ordinal);
+            var friends = new Dictionary<string, Shared.Player.FriendType>(StringComparer.Ordinal);
             foreach (var pair in profile.Friends.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-                friends[pair.Key] = (FriendType)pair.Value;
+                friends[pair.Key] = (Shared.Player.FriendType)pair.Value;
 
             return new Social
             {
@@ -175,14 +175,14 @@ public sealed class SocialRegistry
         }
     }
 
-    public FriendType GetFriendType(string entityId, string friendEntityId)
+    public Shared.Player.FriendType GetShared.Player.FriendType(string entityId, string friendEntityId)
     {
         lock (_gate)
         {
             SocialProfile profile = FindOrEmpty(entityId);
             return profile.Friends.TryGetValue(friendEntityId ?? string.Empty, out int value)
-                ? (FriendType)value
-                : FriendType.Invalid;
+                ? (Shared.Player.FriendType)value
+                : Shared.Player.FriendType.Invalid;
         }
     }
 
@@ -237,8 +237,8 @@ public sealed class SocialRegistry
                 SocialProfile sender = GetOrCreate(requesterEntityId);
                 accepted.ReceivedRequests.Remove(requesterEntityId);
                 sender.SentRequests.Remove(actorEntityId);
-                accepted.Friends[requesterEntityId] = (int)FriendType.JustFriend;
-                sender.Friends[actorEntityId] = (int)FriendType.JustFriend;
+                accepted.Friends[requesterEntityId] = (int)Shared.Player.FriendType.JustFriend;
+                sender.Friends[actorEntityId] = (int)Shared.Player.FriendType.JustFriend;
             }, actorEntityId, requesterEntityId);
         }
     }
@@ -300,12 +300,12 @@ public sealed class SocialRegistry
         }
     }
 
-    public OperationResult SetFriendType(string actorEntityId, string friendEntityId, FriendType type)
+    public OperationResult SetShared.Player.FriendType(string actorEntityId, string friendEntityId, Shared.Player.FriendType type)
     {
         lock (_gate)
         {
             if (!ValidPair(actorEntityId, friendEntityId) ||
-                (type != FriendType.JustFriend && type != FriendType.BestFriend))
+                (type != Shared.Player.FriendType.JustFriend && type != Shared.Player.FriendType.BestFriend))
                 return Failure("Select a valid friend type.", actorEntityId, friendEntityId);
             if (!FindOrEmpty(actorEntityId).Friends.ContainsKey(friendEntityId))
                 return Failure("That character is not on your friend list.", actorEntityId, friendEntityId);
