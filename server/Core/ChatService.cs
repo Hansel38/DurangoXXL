@@ -112,8 +112,8 @@ public sealed class ChatService
             Body = body,
             Speaker = new RadioId
             {
-                Name = appear?.Name ?? sender.PlayerInfo?.PlayerName ?? "Player",
-                Freq = appear?.Freq ?? 0
+                Name = appear.Name ?? sender.PlayerInfo?.PlayerName ?? "Player",
+                Freq = appear.Freq
             }
         };
         var outgoing = new SayInExclusiveChannel
@@ -196,7 +196,7 @@ public sealed class ChatService
 
             case ChannelType.Clan:
             {
-                string clanId = context.AppearPlayer?.Member?.ClanId;
+                string clanId = context.AppearPlayer.Member.ClanId;
                 ClanRecord clan = clans?.Find(clanId);
                 if (clan == null || !clan.Members.ContainsKey(context.EntityId))
                     return "You must be a member of a clan to use clan chat.";
