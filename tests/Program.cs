@@ -82,6 +82,62 @@ JArray invalidFrequencySearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
 Expect(invalidFrequencySearch.Count == 0,
     "public player search returns an empty result for an invalid frequency filter");
 
+// Client InteractionGroup registers ID 517 as PartySystem.CanInvite + InviteIntoParty.
+// Verify a nearby live player receives exactly that action, even with EntityType=0.
+Player MakePlayerTouchFixture(string entityId, World world, float x, float y)
+{
+    var context = new PlayerContext();
+    var appear = default(AppearPlayer);
+    appear.EntityId = entityId;
+    appear.Move = new Move
+    {
+        EntityId = entityId,
+        Movements = new[]
+        {
+            new Movement
+            {
+                Path = new[]
+                {
+                    new Location { Position = new WorldPosition(x, y) }
+                }
+            }
+        }
+    };
+    context.AppearPlayer = appear;
+    var player = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player));
+    Set(player, "_context", context);
+    Set(player, "_world", world);
+    Set(player, "<EntityId>k__BackingField", entityId);
+    return player;
+}
+var touchWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
+var touchVisitor = MakePlayerTouchFixture("touch-visitor", touchWorld, 1000f, 1000f);
+var touchTarget = MakePlayerTouchFixture("touch-target", touchWorld, 1200f, 1200f);
+Set(touchVisitor, "_resolveOnlinePlayer",
+    new Func<string, Player>(id => id == "touch-target" ? touchTarget : null));
+var buildTouchResponse = typeof(Player).GetMethod("TryBuildPlayerTouchResponse", Private)!;
+object[] touchArgs = { new Messages.Touch { EntityId = "touch-target", EntityType = 0 }, default(Touched) };
+bool hasPlayerInteraction = (bool)buildTouchResponse.Invoke(touchVisitor, touchArgs)!;
+var playerTouchResponse = (Touched)touchArgs[1];
+Expect(hasPlayerInteraction &&
+       playerTouchResponse.EntityId == "touch-target" &&
+       playerTouchResponse.EntityName == "PC" &&
+       playerTouchResponse.Interactions.SequenceEqual(new[] { 517 }),
+    "nearby player touch returns the client-registered party invite interaction even for entity type zero");
+var farTouchTarget = MakePlayerTouchFixture("touch-far", touchWorld, 10000f, 10000f);
+Set(touchVisitor, "_resolveOnlinePlayer",
+    new Func<string, Player>(id => id == "touch-far" ? farTouchTarget : null));
+object[] farTouchArgs = { new Messages.Touch { EntityId = "touch-far", EntityType = 0 }, default(Touched) };
+Expect(!(bool)buildTouchResponse.Invoke(touchVisitor, farTouchArgs)!,
+    "player touch does not expose interactions for a target outside the server-side reach");
+var otherWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
+var remoteTouchTarget = MakePlayerTouchFixture("touch-remote", otherWorld, 1200f, 1200f);
+Set(touchVisitor, "_resolveOnlinePlayer",
+    new Func<string, Player>(id => id == "touch-remote" ? remoteTouchTarget : null));
+object[] remoteTouchArgs = { new Messages.Touch { EntityId = "touch-remote", EntityType = 0 }, default(Touched) };
+Expect(!(bool)buildTouchResponse.Invoke(touchVisitor, remoteTouchArgs)!,
+    "player touch does not expose interactions for a player on another world");
+
 // Cluster-scoped Party v1 state machine. The fake clock makes invitation expiry deterministic.
 double partyClock = 1000.0;
 var partyRegistry = new PartyRegistry(() => partyClock);
@@ -171,6 +227,22 @@ Expect(expiredQuery.Party == null &&
 Expect(partyRegistry.RemoveDisconnected("party-expiry-leader").Success &&
        partyRegistry.GetFor("party-expiry-leader").Party == null,
     "disconnect cleanup removes the remaining solo party");
+
+// A solo client is allowed to invoke InviteIntoParty. The first valid invite
+// must create its party automatically; failed/offline attempts must not create one.
+var soloInviteRegistry = new PartyRegistry(() => 1500.0);
+Expect(!soloInviteRegistry.Invite("solo-leader", "offline-target", false).Success &&
+       soloInviteRegistry.GetFor("solo-leader").Party == null,
+    "failed solo invite does not create an empty party");
+var soloInviteResult = soloInviteRegistry.Invite("solo-leader", "online-target", true);
+var soloInviteSnapshot = soloInviteRegistry.GetFor("solo-leader").Party;
+Expect(soloInviteResult.Success &&
+       soloInviteSnapshot != null &&
+       soloInviteSnapshot.LeaderEntityId == "solo-leader" &&
+       soloInviteSnapshot.Members.Count == 1 &&
+       soloInviteSnapshot.Members[0].EntityId == "online-target" &&
+       !soloInviteSnapshot.Members[0].Accepted,
+    "first invite from a solo player creates a party and adds the target as a pending invitee");
 
 // Verify the wire payload is built from each active player's actual context.
 var partyStatusRegistry = new PartyRegistry(() => 2000.0);
