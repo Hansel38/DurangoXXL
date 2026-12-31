@@ -42,10 +42,7 @@ Legacy saves are matched by their persisted `owner_key`, not by character name. 
 For an explicitly confirmed legacy character migration, stop the server and use the guarded offline utility:
 
 ```powershell
-dotnet run --project .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release -- \
-  ".\server\AppData-nx\auth\accounts.sqlite3" \
-  ".\server\AppData-nx\offline\nx" \
-  "account-id" 2 "ConfirmedCharacterName" --server-stopped --apply
+dotnet run --project .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release -- ".\server\AppData-nx\auth\accounts.sqlite3" ".\server\AppData-nx\offline\nx" "account-id" 2 "ConfirmedCharacterName" --server-stopped --apply
 ```
 
 The utility checks that gateway/game ports 8190 and 8191 are free, validates the anchor slot and exact character name, refuses to transfer an owner key already registered to another account, and backs up every save in the active cluster that shares the anchor's exact old owner key. It changes only `owner_key`; inventory, entity identity, progression, pets, and personal-island data remain unchanged. Review the printed backup directory before restarting the server. Never run it against a backup directory or while the server is running.
