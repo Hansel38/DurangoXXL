@@ -39,13 +39,17 @@ Do not delete or regenerate the old `account=` value before registering the acco
 
 Legacy saves are matched by their persisted `owner_key`, not by character name. If an older save has an owner key that is not the key submitted during first registration, it will intentionally remain hidden rather than being assigned to the first account that logs in. Do not enable `--adopt-orphans` on a public server to work around this.
 
-For an explicitly confirmed legacy character migration, stop the server and use the guarded offline utility:
+For an explicitly confirmed legacy character migration, stop the server and preview the exact save files first:
 
 ```powershell
-dotnet run --project .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release -- ".\server\AppData-nx\auth\accounts.sqlite3" ".\server\AppData-nx\offline\nx" "account-id" 2 "ConfirmedCharacterName" --server-stopped --apply
+$db = ".\\server\\AppData-nx\\auth\\accounts.sqlite3"
+$saves = ".\\server\\AppData-nx\\offline\\nx"
+dotnet run --project .\\tools\\CharacterOwnerMigration\\CharacterOwnerMigration.csproj -c Release -- $db $saves "account-id" 2 "ConfirmedCharacterName" --server-stopped --preview
 ```
 
-The utility checks that gateway/game ports 8190 and 8191 are free, validates the anchor slot and exact character name, refuses to transfer an owner key already registered to another account, and backs up every save in the active cluster that shares the anchor's exact old owner key. It changes only `owner_key`; inventory, entity identity, progression, pets, and personal-island data remain unchanged. Review the printed backup directory before restarting the server. Never run it against a backup directory or while the server is running.
+Only after the preview lists the expected character(s), repeat the same command with `--apply` instead of `--preview`.
+
+The utility checks that gateway/game ports 8190 and 8191 are free, validates the anchor slot and exact character name, refuses to transfer an owner key already registered to another account, and selects every save in the active cluster that shares the anchor's exact old owner key. Preview mode changes nothing. Apply mode creates a backup of every selected save before writing and changes only `owner_key`; inventory, entity identity, progression, pets, and personal-island data remain unchanged. Review the printed backup directory before restarting the server. Never run it against a backup directory or while the server is running.
 
 New registrations without a legacy identity receive a fresh random stable owner key. A live game-session key cannot be reused as another account's legacy identity. Every character created through the authenticated game session is saved with that session's resolved account owner key, so subsequent accounts remain isolated.
 
