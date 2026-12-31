@@ -42,9 +42,9 @@ Legacy saves are matched by their persisted `owner_key`, not by character name. 
 For an explicitly confirmed legacy character migration, stop the server and preview the exact save files first:
 
 ```powershell
-$db = ".\\server\\AppData-nx\\auth\\accounts.sqlite3"
-$saves = ".\\server\\AppData-nx\\offline\\nx"
-dotnet run --project .\\tools\\CharacterOwnerMigration\\CharacterOwnerMigration.csproj -c Release -- $db $saves "account-id" 2 "ConfirmedCharacterName" --server-stopped --preview
+$db = ".\server\AppData-nx\auth\accounts.sqlite3"
+$saves = ".\server\AppData-nx\offline\nx"
+dotnet run --project .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release -- $db $saves "account-id" 2 "ConfirmedCharacterName" --server-stopped --preview
 ```
 
 Only after the preview lists the expected character(s), repeat the same command with `--apply` instead of `--preview`.
