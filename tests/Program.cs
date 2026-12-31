@@ -713,6 +713,95 @@ try
         if (Directory.Exists(socialTestDirectory)) Directory.Delete(socialTestDirectory, recursive: true);
     }
 
+    // Radiotower region-chat wire and cross-client fan-out regression checks.
+    var chatPeerListener = new TcpListener(IPAddress.Loopback, 0);
+    chatPeerListener.Start();
+    using var chatPeerClientSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+    chatPeerClientSocket.Connect(chatPeerListener.LocalEndpoint);
+    using var chatPeerServerSocket = chatPeerListener.AcceptSocket();
+    chatPeerListener.Stop();
+
+    var chatPeerClient = new Connection(chatPeerClientSocket);
+    var chatPeerServer = new Connection(chatPeerServerSocket);
+    chatPeerClient.StartReceive();
+
+    var chatContextA = new PlayerContext();
+    chatContextA.Initialize(null);
+    chatContextA.RegionId = "chat-regression-region";
+    var chatContextB = new PlayerContext();
+    chatContextB.Initialize(null);
+    chatContextB.RegionId = "chat-regression-region";
+
+    var chatService = new ChatService();
+    var chatPartyRegistry = new PartyRegistry();
+    chatService.Register(sending, chatContextA, chatPartyRegistry, null, pc => pc.RegionId);
+    chatService.Register(chatPeerServer, chatContextB, chatPartyRegistry, null, pc => pc.RegionId);
+
+    SayInExclusiveChannel senderEcho = default;
+    SayInExclusiveChannel peerEcho = default;
+    ChatLogs peerHistory = default;
+    bool senderReceivedChat = false;
+    bool peerReceivedChat = false;
+    bool peerReceivedHistory = false;
+    receiving.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
+    {
+        senderEcho = msg;
+        senderReceivedChat = true;
+    });
+    chatPeerClient.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
+    {
+        peerEcho = msg;
+        peerReceivedChat = true;
+    });
+    chatPeerClient.Recv(delegate(ChatLogs msg, PacketHeader header)
+    {
+        peerHistory = msg;
+        peerReceivedHistory = true;
+    });
+    receiving.Send(new SayInExclusiveChannel
+    {
+        ChannelType = Shared.Chat.ChannelType.Region,
+        Message = new Message_
+        {
+            Body = new RadioTalk { Text = "hello from the first client" }
+        }
+    });
+
+    var chatFanoutDeadline = DateTime.UtcNow.AddSeconds(3);
+    while ((!senderReceivedChat || !peerReceivedChat) && DateTime.UtcNow < chatFanoutDeadline)
+    {
+        sending.Process();
+        receiving.Process();
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(senderReceivedChat && peerReceivedChat &&
+           senderEcho.Message.EntityId == chatContextA.EntityId &&
+           peerEcho.Message.EntityId == chatContextA.EntityId &&
+           peerEcho.Message.Body is RadioTalk peerTalk && peerTalk.Text == "hello from the first client",
+        "Radiotower region chat echoes to the sender and reaches another client on the same region");
+
+    chatPeerClient.Send(new GetLatestChatLog
+    {
+        ChannelType = Shared.Chat.ChannelType.Region,
+        Limit = 20
+    });
+    var chatHistoryDeadline = DateTime.UtcNow.AddSeconds(3);
+    while (!peerReceivedHistory && DateTime.UtcNow < chatHistoryDeadline)
+    {
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
+           peerHistory.Logs[0].EntityId == chatContextA.EntityId,
+        "Radiotower chat history returns the bounded latest messages for the authorized region");
+    chatService.Remove(sending);
+    chatService.Remove(chatPeerServer);
+    chatPeerClient.Close();
+    chatPeerServer.Close();
+
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
     Set(manager, "_rng", new Random(7));
