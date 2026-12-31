@@ -66,7 +66,7 @@ var playerSearchContexts = new[]
     }
 };
 JArray filteredPlayerSearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
-    playerSearchContexts, "may", "77")["players"]!;
+    playerSearchContexts, "mayr", "77")["players"]!;
 Expect(filteredPlayerSearch.Count == 1 &&
        (string)filteredPlayerSearch[0]!["entity_id"] == "search-mayra" &&
        (string)filteredPlayerSearch[0]!["name"] == "Mayra" &&
