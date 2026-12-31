@@ -33,12 +33,13 @@ internal static class Program
     {
         if (args.Length != 7 ||
             !string.Equals(args[5], "--server-stopped", StringComparison.Ordinal) ||
-            !string.Equals(args[6], "--apply", StringComparison.Ordinal))
+            (args[6] != "--preview" && args[6] != "--apply"))
         {
             throw new ArgumentException(
-                "Usage: <database> <save-directory> <account-id> <anchor-slot> <anchor-name> --server-stopped --apply");
+                "Usage: <database> <save-directory> <account-id> <anchor-slot> <anchor-name> --server-stopped --preview|--apply");
         }
 
+        bool apply = args[6] == "--apply";
         string databasePath = Path.GetFullPath(args[0]);
         string saveDirectory = Path.GetFullPath(args[1]);
         string accountId = args[2].Trim();
@@ -132,6 +133,15 @@ internal static class Program
 
         if (migrations.Count == 0)
             throw new InvalidOperationException("No current player saves share the confirmed character's legacy owner key.");
+
+        if (!apply)
+        {
+            Console.WriteLine($"Preview only: {migrations.Count} save(s) would be transferred to account '{accountId}':");
+            foreach (Migration migration in migrations)
+                Console.WriteLine($"  slot {migration.Slot}: {migration.CharacterName}");
+            Console.WriteLine("No files were changed. Re-run with --apply to create backups and perform the migration.");
+            return 0;
+        }
 
         Directory.CreateDirectory(backupDirectory);
         var replaced = new List<Migration>();
