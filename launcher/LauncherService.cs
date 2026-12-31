@@ -32,9 +32,19 @@ public sealed class LauncherService : IDisposable
     public string State => Path.Combine(Root, ".launcher");
     public string ClientIdentity => GetClientIdentity(Game);
     public string ClientState => Path.Combine(State, "client-instances", ClientIdentity);
-    public string AuthSessionPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "ProjectDoorango", "instances", ClientIdentity, "auth-session.v1.dat");
+    public string AuthSessionPath
+    {
+        get
+        {
+            string localRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectDoorango");
+            string defaultIdentity = GetClientIdentity(Path.Combine(Root, "game"));
+            // Preserve the pre-existing default launcher session for the original client folder.
+            return string.Equals(ClientIdentity, defaultIdentity, StringComparison.Ordinal)
+                ? Path.Combine(localRoot, "auth-session.v1.dat")
+                : Path.Combine(localRoot, "instances", ClientIdentity, "auth-session.v1.dat");
+        }
+    }
     public bool GameInstalled => File.Exists(Path.Combine(Game, "DurangoV2.exe")) &&
         File.Exists(Path.Combine(Game, "UnityPlayer.dll")) && Directory.Exists(Path.Combine(Game, "DurangoV2_Data"));
     public bool ServerInstalled => File.Exists(Path.Combine(Server, "DurangoServer.csproj"));
