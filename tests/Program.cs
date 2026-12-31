@@ -108,6 +108,71 @@ Expect(partyRegistry.RemoveDisconnected("party-expiry-leader").Success &&
        partyRegistry.GetFor("party-expiry-leader").Party == null,
     "disconnect cleanup removes the remaining solo party");
 
+// Verify the wire payload is built from each active player's actual context.
+var partyStatusRegistry = new PartyRegistry(() => 2000.0);
+Expect(partyStatusRegistry.Create("status-leader").Success &&
+       partyStatusRegistry.Invite("status-leader", "status-invitee", true).Success,
+    "party status payload test creates a leader and a pending invitee");
+var partyStatusPlayers = new Dictionary<string, Player>(StringComparer.Ordinal);
+Player MakePartyStatusPlayer(string entityId, string name, int level, string regionId, float x, float y, int freq)
+{
+    var context = new PlayerContext { RegionId = regionId };
+    var appear = default(AppearPlayer);
+    appear.EntityId = entityId;
+    appear.Name = name;
+    appear.Level = level;
+    appear.Freq = freq;
+    appear.Move = new Move
+    {
+        EntityId = entityId,
+        Movements = new[]
+        {
+            new Movement
+            {
+                Path = new[] { new Location { Position = new WorldPosition(x, y) } }
+            }
+        }
+    };
+    appear.Survival = new Survival
+    {
+        EntityId = entityId,
+        Gauges = new Dictionary<string, Gauge>()
+    };
+    context.AppearPlayer = appear;
+
+    var onlinePlayer = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player));
+    Set(onlinePlayer, "_context", context);
+    Set(onlinePlayer, "<EntityId>k__BackingField", entityId);
+    Set(onlinePlayer, "_resolveOnlinePlayer",
+        new Func<string, Player>(id => partyStatusPlayers.TryGetValue(id, out Player value) ? value : null));
+    partyStatusPlayers.Add(entityId, onlinePlayer);
+    return onlinePlayer;
+}
+var partyStatusLeader = MakePartyStatusPlayer("status-leader", "LeaderName", 42, "ri15sv01", 2000f, 4000f, 77);
+MakePartyStatusPlayer("status-invitee", "InviteeName", 19, "personal_status", 6000f, 8000f, 88);
+var buildPartyMessage = typeof(Player).GetMethod("BuildPartyMessage", Private)!;
+var pendingPartyMessage = (Messages.Party)buildPartyMessage.Invoke(
+    partyStatusLeader, new object[] { partyStatusRegistry.GetFor("status-leader").Party })!;
+Expect(pendingPartyMessage.Id != null && pendingPartyMessage.Info.HasValue &&
+       pendingPartyMessage.Info.Value.LeaderStatus.EntityId == "status-leader" &&
+       pendingPartyMessage.Info.Value.LeaderStatus.Level == 42 &&
+       pendingPartyMessage.Info.Value.LeaderStatus.RegionId == "ri15sv01" &&
+       pendingPartyMessage.Info.Value.LeaderStatus.Tile == new Point2(10, 20) &&
+       pendingPartyMessage.Info.Value.LeaderRadioId.Name == "LeaderName" &&
+       pendingPartyMessage.Info.Value.LeaderRadioId.Freq == 77,
+    "party wire snapshot includes leader radio, level, region and tile from live context");
+Expect(pendingPartyMessage.Info.Value.MemberStatus.Length == 1 &&
+       pendingPartyMessage.Info.Value.MemberStatus[0].Item1.EntityId == "status-invitee" &&
+       pendingPartyMessage.Info.Value.MemberStatus[0].Item1.RegionId == "personal_status" &&
+       !pendingPartyMessage.Info.Value.MemberStatus[0].Item2,
+    "party wire snapshot includes cross-region pending invitee with accepted=false");
+Expect(partyStatusRegistry.AcceptInvitation("status-invitee").Success,
+    "wire status test accepts the pending invitation");
+var acceptedPartyMessage = (Messages.Party)buildPartyMessage.Invoke(
+    partyStatusLeader, new object[] { partyStatusRegistry.GetFor("status-leader").Party })!;
+Expect(acceptedPartyMessage.Info.Value.MemberStatus[0].Item2,
+    "party wire snapshot marks accepted members as accepted=true");
+
 Durango.Utils.Json.DataDir = Path.GetFullPath(args[0]);
 WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
 MoCatalog.Load(Durango.Utils.Json.DataDir);
