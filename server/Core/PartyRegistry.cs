@@ -296,6 +296,14 @@ public sealed class PartyRegistry
         }
     }
 
+    public OperationResult ExpireInvitations()
+    {
+        lock (_gate)
+        {
+            return Result(true, null, ExpireInvitationsLocked(_clock()));
+        }
+    }
+
     public QueryResult GetFor(string entityId)
     {
         lock (_gate)
