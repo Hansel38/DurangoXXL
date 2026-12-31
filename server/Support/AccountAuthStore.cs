@@ -81,8 +81,6 @@ public sealed class AccountAuthStore
                 throw new AccountAuthException(HttpStatusCode.BadRequest, "The existing game identity is invalid.");
         }
 
-        byte[] salt = RandomNumberGenerator.GetBytes(PasswordSaltLength);
-        byte[] passwordHash = HashPassword(password, salt);
         using var connection = Open();
         if (!string.IsNullOrWhiteSpace(legacyAccountKey) && IsActiveGameAccessKey(connection, ownerKey))
         {
@@ -91,6 +89,8 @@ public sealed class AccountAuthStore
                 "This legacy key is still attached to an active account session. Sign out of that account before registering a different account.");
         }
 
+        byte[] salt = RandomNumberGenerator.GetBytes(PasswordSaltLength);
+        byte[] passwordHash = HashPassword(password, salt);
         using var transaction = connection.BeginTransaction();
         try
         {
