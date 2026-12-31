@@ -64,7 +64,9 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await VerifySavedSession();
+            if (closing) return;
             await RefreshStatus();
+            if (closing) return;
             timer.Start();
         };
         Closing += OnClosing;
@@ -83,6 +85,7 @@ public partial class MainWindow : Window
 
         Dispatcher.BeginInvoke(() =>
         {
+            if (closing || Dispatcher.HasShutdownStarted) return;
             OperationText.Text = message;
             ReadyDescription.Text = activeSession == null
                 ? "Register or log in to continue."
@@ -92,6 +95,8 @@ public partial class MainWindow : Window
 
     void UpdateControls()
     {
+        if (closing) return;
+
         bool signedIn = activeSession != null;
         AccountStatusText.Text = signedIn ? (activeAccountId ?? "Signed in") : "Signed out";
         RegisterButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
@@ -110,6 +115,7 @@ public partial class MainWindow : Window
 
     void SetServerStatus(bool online, string message)
     {
+        if (closing) return;
         ServerStatusText.Text = message;
         ServerStatusDot.Fill = online
             ? new SolidColorBrush(Color.FromRgb(48, 151, 107))
@@ -134,7 +140,7 @@ public partial class MainWindow : Window
         }
         catch (Exception e) when (e is InvalidOperationException or UriFormatException)
         {
-            SetServerStatus(false, "Invalid server address");
+            if (!closing) SetServerStatus(false, "Invalid server address");
         }
         finally { refreshing = false; }
     }
@@ -163,31 +169,44 @@ public partial class MainWindow : Window
             }
             catch (OperationCanceledException)
             {
-                OperationText.Text = currentOperation.IsCancellationRequested
-                    ? "Operation cancelled."
-                    : "The connection timed out. Please try again.";
+                if (!closing)
+                {
+                    OperationText.Text = currentOperation.IsCancellationRequested
+                        ? "Operation cancelled."
+                        : "The connection timed out. Please try again.";
+                }
             }
             catch (Exception e)
             {
-                OperationText.Text = e.Message;
                 Log("ERROR: " + e.Message);
-                if (!closing) MessageBox.Show(this, e.Message, "Durango", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (!closing)
+                {
+                    OperationText.Text = e.Message;
+                    MessageBox.Show(this, e.Message, "Durango", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
             finally
             {
                 busy = false;
                 currentOperation.Dispose();
                 if (ReferenceEquals(operation, currentOperation)) operation = null;
-                Progress.Visibility = Visibility.Collapsed;
-                CancelButton.Visibility = Visibility.Collapsed;
-                UpdateControls();
-                await RefreshStatus();
+
+                // A close request cancels this operation and waits for it. Do not
+                // change control Visibility or open dialogs while the window closes.
+                if (!closing)
+                {
+                    Progress.Visibility = Visibility.Collapsed;
+                    CancelButton.Visibility = Visibility.Collapsed;
+                    UpdateControls();
+                    await RefreshStatus();
+                }
             }
         }
     }
 
     IProgress<TransferProgress> Transfer() => new Progress<TransferProgress>(p =>
     {
+        if (closing || !IsLoaded) return;
         OperationText.Text = p.Message;
         Progress.IsIndeterminate = p.Percent < 0;
         Progress.Value = Math.Max(0, p.Percent);
@@ -266,7 +285,7 @@ public partial class MainWindow : Window
                     throw new InvalidOperationException("Connect to an available server before logging in.");
 
                 LauncherAuthResult auth = await service.LoginAccountAsync(
-                    gateway, credentials.AccountId, credentials.Email, credentials.Password, token);
+                    gateway, credentials.AccountId, credentials.Password, token);
                 service.SaveAccountKey(auth.Session.GameAccountKey);
                 service.SavePreferences(new Preferences(gateway, false));
                 authSessions.Save(auth.Session);
@@ -308,6 +327,7 @@ public partial class MainWindow : Window
         try
         {
             LauncherAccountIdentity? identity = await service.GetAccountIdentityAsync(activeSession);
+            if (closing) return;
             if (identity == null)
             {
                 authSessions.Clear();
@@ -332,6 +352,7 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
+            if (closing) return;
             // Keep the encrypted session during temporary outages. It is revalidated
             // on the next launch/connection rather than silently signing the player out.
             OperationText.Text = "Saved session · server verification unavailable.";
@@ -340,7 +361,7 @@ public partial class MainWindow : Window
     }
 
     sealed record RegistrationInput(string AccountId, string Email, string Password);
-    sealed record LoginInput(string AccountId, string Email, string Password);
+    sealed record LoginInput(string AccountId, string Password);
 
     RegistrationInput? ShowRegistrationDialog()
     {
@@ -372,20 +393,17 @@ public partial class MainWindow : Window
 
     LoginInput? ShowLoginDialog()
     {
-        var dialog = CreateAccountDialog("Login", "Sign in to your account", 370);
+        var dialog = CreateAccountDialog("Login", "Sign in to your account", 330);
         var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
-        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
         var panel = (StackPanel)dialog.Content;
         AddDialogField(panel, "Account ID", accountId);
         AddDialogField(panel, "Password", password);
-        AddDialogField(panel, "Email", email);
         var buttons = AddDialogButtons(panel, "Login", dialog, () =>
         {
-            if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrWhiteSpace(email.Text) ||
-                string.IsNullOrEmpty(password.Password))
-                throw new InvalidOperationException("Enter your account ID, email, and password.");
-            return new LoginInput(accountId.Text.Trim(), email.Text.Trim(), password.Password);
+            if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrEmpty(password.Password))
+                throw new InvalidOperationException("Enter your account ID and password.");
+            return new LoginInput(accountId.Text.Trim(), password.Password);
         });
         bool accepted = dialog.ShowDialog() == true;
         password.Clear();
@@ -524,23 +542,49 @@ public partial class MainWindow : Window
     async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (allowClose) return;
+
+        // Cancel this close attempt and finish shutdown outside the WPF Closing
+        // event. Calling Close(), showing a dialog, or changing control Visibility
+        // while WPF is processing Closing can cause an invalid window-state warning.
         e.Cancel = true;
         if (closing) return;
+
         closing = true;
         timer.Stop();
         operation?.Cancel();
-        if (activeTask != null) await activeTask;
+
         try
         {
+            Task? pendingOperation = activeTask;
+            if (pendingOperation != null)
+                await pendingOperation;
+
             await service.StopServerAsync();
             service.Dispose();
             allowClose = true;
-            Close();
+
+            // Queue the final Close after the current Closing event has returned.
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (allowClose && IsLoaded)
+                    Close();
+            }));
         }
         catch (Exception error)
         {
+            // Keep the window open so the user can inspect the server and retry.
+            // Defer UI updates until the cancelled Closing event has fully returned.
             closing = false;
-            MessageBox.Show(this, error.Message, "Durango server", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (!IsLoaded || allowClose) return;
+                Progress.Visibility = Visibility.Collapsed;
+                CancelButton.Visibility = Visibility.Collapsed;
+                UpdateControls();
+                OperationText.Text = "Could not stop cleanly: " + error.Message;
+                ReadyDescription.Text = "The server may still be running. Check Activity, then close again.";
+                if (!preview) timer.Start();
+            }));
         }
     }
 }

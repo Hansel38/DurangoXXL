@@ -8,9 +8,9 @@ Run `ProjectDoorango.exe` in the repository root. The packaged launcher is self-
 
 The launcher has a single home screen inspired by the supplied RO3Emu reference: no navigation sidebar or secondary menu. The header contains **Register**, **Login**, and **Logout**. The center panel accepts a gateway address and **Connect** tests it. The bottom dock shows the installed client version, readiness, and **Play**.
 
-- **Register:** creates a local Durango account identity with a new random 256-bit account key.
-- **Login:** chooses one of the saved local identities and activates its key.
-- **Logout:** clears the active key from the client configuration. It does not delete characters or server saves.
+- **Register:** creates a server account using an Account ID, password, and email address. When a legacy client account key exists, the first registration can attach the existing characters to the new account.
+- **Login:** signs in with **Account ID and password only**. Email is collected at registration but is not required when signing in.
+- **Logout:** revokes the current launcher session and clears its active game access key from the client configuration. It does not delete characters or server saves.
 - **Connect:** tests the gateway's `/knock` endpoint and saves the selected server address.
 - **Play:** installs the client when missing. If the selected gateway is localhost and the server is stopped, Play installs the server files if needed, starts the server, and then launches the client. Remote servers must already be online.
 
@@ -30,9 +30,9 @@ Local preferences, logs, downloads and backups live in `.launcher/`, which is ex
 
 ## Account identity scope
 
-Register and Login currently manage **local account-key identities**, not username/password accounts registered on the server. Login selects a saved identity on this Windows user profile. The current server accepts the account key as a bearer identity and does not yet expose username/password registration or password verification endpoints. The profile vault is encrypted with Windows DPAPI; the active key must also be written in plaintext to `offserver.txt` for the game client to read it.
+Accounts are registered and authenticated by the server. Registration requires an Account ID, password, and email address. Subsequent login requires only the Account ID and password; email is not part of the login form. The server stores a salted PBKDF2-HMAC-SHA256 password hash and a stable owner key for character-save ownership. Each login creates a separate revocable launcher session and game access key.
 
-The profile vault is stored at `%LOCALAPPDATA%\\ProjectDoorango\\account-profiles.v1.dat`. It is protected for the current Windows user and cannot automatically be decrypted by a different Windows user or on another PC. Keep the game folder private and do not share `offserver.txt`.
+The launcher stores the session token and game access key in a Windows DPAPI-protected file at `%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat`. At startup it verifies the session with `/auth/me` and retrieves the account identity from the server. The game access key is also written to `game/offserver.txt` because the Durango client reads its `account=` setting. Keep the game folder private and do not share `offserver.txt`.
 
 ## Limitations
 

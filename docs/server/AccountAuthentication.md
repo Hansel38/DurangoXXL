@@ -56,7 +56,7 @@ New registrations without a legacy identity receive a fresh random stable owner 
 ## Launcher endpoints
 
 - `POST /auth/register`: account ID, email, password, and optional legacy game key.
-- `POST /auth/login`: account ID, registered email, and password; both identifiers must match the same account.
+- `POST /auth/login`: account ID and password. Email is collected during registration but is not required when signing in.
 - `GET /auth/me`: verifies the bearer session token and returns account ID/email.
 - `POST /auth/logout`: revokes the launcher session and its associated game access key.
 

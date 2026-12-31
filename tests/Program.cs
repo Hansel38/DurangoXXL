@@ -68,9 +68,11 @@ try
 
     AccountAuthSession loginById = authStore.Login(accountId, email, password);
     AccountAuthSession loginByEmail = authStore.Login(accountId, email.ToUpperInvariant(), password);
+    AccountAuthSession loginByIdOnly = authStore.Login(accountId, password);
     Expect(authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey &&
-           authStore.ResolveOwnerKey(loginByEmail.GameAccountKey) == legacyKey,
-        "account ID and email login both recover the same character ownership");
+           authStore.ResolveOwnerKey(loginByEmail.GameAccountKey) == legacyKey &&
+           authStore.ResolveOwnerKey(loginByIdOnly.GameAccountKey) == legacyKey,
+        "account ID and password login works without requiring email and retains character ownership");
     bool mismatchedEmailRejected = false;
     try { authStore.Login(accountId, "wrong@example.test", password); }
     catch (AccountAuthException e) { mismatchedEmailRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
@@ -79,9 +81,9 @@ try
         "each login receives a separate revocable game access key");
 
     bool badPasswordRejected = false;
-    try { authStore.Login(accountId, email, "incorrect-password"); }
+    try { authStore.Login(accountId, "incorrect-password"); }
     catch (AccountAuthException e) { badPasswordRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
-    Expect(badPasswordRejected, "server rejects an incorrect account password");
+    Expect(badPasswordRejected, "account ID-only login still rejects an incorrect password");
 
     bool duplicateRejected = false;
     try { authStore.Register(accountId, "other@example.test", password, null); }
