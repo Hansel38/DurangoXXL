@@ -45,6 +45,12 @@ public partial class Player
 
     private readonly Func<string, Player> _resolveOnlinePlayer;
 
+    private readonly SocialRegistry _socialRegistry;
+
+    private readonly Action<IEnumerable<string>> _notifySocialUpdates;
+
+    private readonly ChatService _chatService;
+
     private int _centerX;
 
     private int _centerY;
@@ -75,7 +81,8 @@ public partial class Player
     public Player(string entityId, Connection connection, World world, PlayerContext context, bool isLocalPlayer,
         ClanRegistry clanRegistry = null, Func<string, PlayerContext> resolvePlayerContext = null,
         Action<string, Member> notifyPlayerMember = null, PartyRegistry partyRegistry = null,
-        Func<string, Player> resolveOnlinePlayer = null)
+        Func<string, Player> resolveOnlinePlayer = null, SocialRegistry socialRegistry = null,
+        Action<IEnumerable<string>> notifySocialUpdates = null, ChatService chatService = null)
     {
         EntityId = entityId;
         _connection = connection;
@@ -86,6 +93,9 @@ public partial class Player
         _notifyPlayerMember = notifyPlayerMember;
         _partyRegistry = partyRegistry;
         _resolveOnlinePlayer = resolveOnlinePlayer;
+        _socialRegistry = socialRegistry;
+        _notifySocialUpdates = notifySocialUpdates;
+        _chatService = chatService;
         IsLocalPlayer = isLocalPlayer;
         if (_context.AppearPlayer.Move.Movements == null || !IsLocalPlayer)
         {
@@ -458,14 +468,11 @@ public partial class Player
         });
         _connection.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
         {
-            Message_ message = msg.Message;
-            message.Speaker = new RadioId
-            {
-                Name = _context.AppearPlayer.Name,
-                Freq = _context.AppearPlayer.Freq
-            };
-            msg.Message = message;
-            _world.BroadCast(msg);
+            string error = _chatService?.Publish(_context, msg, _partyRegistry, _clanRegistry,
+                context => string.IsNullOrWhiteSpace(context?.RegionId) ? _world.TerrainId : context.RegionId)
+                ?? "Chat service is unavailable.";
+            if (error != null)
+                Send(new Messages.Abort { Text = error }, header.Seq);
         });
         _connection.Recv(delegate(DisappearEntityOnTile msg, PacketHeader header)
         {
