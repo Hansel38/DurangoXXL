@@ -652,6 +652,67 @@ try
            !restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.ClanWar],
         "clan notification settings restore on reconnect with a non-null response map");
 
+    // Persistent cluster-wide friend registry regression checks.
+    string socialTestDirectory = Path.Combine(Path.GetTempPath(), "durango-social-regression-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(socialTestDirectory);
+    string socialTestPath = Path.Combine(socialTestDirectory, "social.json");
+    try
+    {
+        SocialRegistry social = SocialRegistry.Load(socialTestPath);
+        var friendRequest = social.RequestFriend("social-character-a", "social-character-b", targetExists: true);
+        Expect(friendRequest.Success &&
+               social.GetSocial("social-character-a").SentFriendRequests.Contains("social-character-b") &&
+               social.GetSocial("social-character-b").ReceivedFriendRequests.Contains("social-character-a"),
+            "friend requests are mirrored into sender and recipient social snapshots");
+
+        Expect(!social.RequestFriend("social-character-a", "missing-character", targetExists: false).Success,
+            "friend requests reject unknown character identifiers");
+        Expect(!social.RequestFriend("social-character-a", "social-character-a", targetExists: true).Success,
+            "characters cannot send friend requests to themselves");
+
+        var acceptedFriend = social.AcceptFriendRequest("social-character-b", "social-character-a");
+        Expect(acceptedFriend.Success &&
+               social.GetSocial("social-character-a").FriendEntities.ContainsKey("social-character-b") &&
+               social.GetSocial("social-character-b").FriendEntities.ContainsKey("social-character-a") &&
+               social.GetSocial("social-character-a").SentFriendRequests.Length == 0 &&
+               social.GetSocial("social-character-b").ReceivedFriendRequests.Length == 0,
+            "accepting a request creates a reciprocal friendship and clears pending requests");
+
+        var promotedFriend = social.SetFriendType("social-character-a", "social-character-b", Shared.Player.FriendType.BestFriend);
+        Expect(promotedFriend.Success &&
+               social.GetFriendType("social-character-a", "social-character-b") == Shared.Player.FriendType.BestFriend &&
+               social.GetFriendType("social-character-b", "social-character-a") == Shared.Player.FriendType.JustFriend,
+            "best-friend status is stored per character without changing the other character preference");
+
+        SocialRegistry reloadedSocial = SocialRegistry.Load(socialTestPath);
+        Expect(reloadedSocial.GetSocial("social-character-a").FriendEntities.ContainsKey("social-character-b") &&
+               reloadedSocial.GetFriendType("social-character-a", "social-character-b") == Shared.Player.FriendType.BestFriend,
+            "friendship and friend type survive a registry reload");
+
+        var removedFriend = reloadedSocial.RemoveFriend("social-character-a", "social-character-b");
+        Expect(removedFriend.Success &&
+               !reloadedSocial.GetSocial("social-character-a").FriendEntities.ContainsKey("social-character-b") &&
+               !reloadedSocial.GetSocial("social-character-b").FriendEntities.ContainsKey("social-character-a"),
+            "removing a friend clears both sides of the relationship");
+
+        var secondRequest = reloadedSocial.RequestFriend("social-character-a", "social-character-c", targetExists: true);
+        var refusedRequest = reloadedSocial.RefuseFriendRequest("social-character-c", "social-character-a");
+        Expect(secondRequest.Success && refusedRequest.Success &&
+               reloadedSocial.GetSocial("social-character-a").SentFriendRequests.Length == 0 &&
+               reloadedSocial.GetSocial("social-character-c").ReceivedFriendRequests.Length == 0,
+            "refusing a friend request clears both pending queues");
+
+        var thirdRequest = reloadedSocial.RequestFriend("social-character-a", "social-character-d", targetExists: true);
+        var cancelledRequest = reloadedSocial.CancelFriendRequest("social-character-a", "social-character-d");
+        Expect(thirdRequest.Success && cancelledRequest.Success &&
+               reloadedSocial.GetSocial("social-character-d").ReceivedFriendRequests.Length == 0,
+            "cancelling a sent friend request clears the recipient queue");
+    }
+    finally
+    {
+        if (Directory.Exists(socialTestDirectory)) Directory.Delete(socialTestDirectory, recursive: true);
+    }
+
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
     Set(manager, "_rng", new Random(7));
