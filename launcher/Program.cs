@@ -16,11 +16,20 @@ internal static class Program
         string root = AppContext.BaseDirectory;
         for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)
             if (Directory.Exists(Path.Combine(dir.FullName, "server"))) { root = dir.FullName; break; }
-        if (args.Length == 2 && args[0] == "--root") root = Path.GetFullPath(args[1]);
         if (args.Length == 2 && args[0] == "--server-smoke")
             return LauncherChecks.ServerSmoke(root, args[1]).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--download-smoke")
             return LauncherChecks.DownloadSmoke(root, args[1]).GetAwaiter().GetResult();
+
+        string? clientDirectory = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--root" && i + 1 < args.Length)
+                root = Path.GetFullPath(args[++i]);
+            else if (args[i] == "--client" && i + 1 < args.Length)
+                clientDirectory = Path.GetFullPath(args[++i]);
+        }
+
         bool preview = args.Length >= 2 && args[0] == "--preview";
         if (preview && args.Length > 3) root = Path.GetFullPath(args[3]);
         var app = new Application();
@@ -29,7 +38,13 @@ internal static class Program
             MessageBox.Show(e.Exception.Message, "ProjectDoorango", MessageBoxButton.OK, MessageBoxImage.Error);
             e.Handled = true;
         };
-        var window = new MainWindow(root, preview);
+        MainWindow window;
+        try { window = new MainWindow(root, preview, clientDirectory); }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            MessageBox.Show(error.Message, "ProjectDoorango client folder", MessageBoxButton.OK, MessageBoxImage.Error);
+            return 2;
+        }
         if (preview && args.Length > 2) window.ShowPage(args[2]);
         if (preview)
             window.ContentRendered += (_, _) => window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
