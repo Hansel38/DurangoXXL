@@ -140,9 +140,10 @@ public partial class MainWindow : Window
         try
         {
             service.SetClientDirectory(dialog.FolderName);
+            activeSession = null;
+            activeAccountId = null;
             authSessions = new LauncherAuthSessionStore(service.AuthSessionPath);
             activeSession = authSessions.Load();
-            activeAccountId = null;
             prefs = service.LoadPreferences();
             ServerAddressInput.Text = prefs.Gateway;
             ClientDirectoryInput.Text = service.Game;
