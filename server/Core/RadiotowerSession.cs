@@ -15,14 +15,11 @@ internal static class RadiotowerSession
     private const string FollowUnavailableText = "Sistem follow/block belum tersedia di server ini";
     private const string ConversationUnavailableText = "Sistem percakapan pribadi belum tersedia di server ini";
 
-    public static void Register(Connection connection, PlayerContext context)
+    public static void Register(Connection connection, PlayerContext context, ChatService chatService,
+        PartyRegistry parties, ClanRegistry clans, Func<PlayerContext, string> resolveRegionKey)
     {
-        // Chat history is not persisted by this server yet. Return a valid empty result
-        // so the client can finish its Radiotower Ready sequence.
-        connection.Recv(delegate(GetLatestChatLog msg, PacketHeader header)
-        {
-            connection.Send(new ChatLogs { Logs = Array.Empty<Message_>() }, header.Seq);
-        });
+        chatService?.Register(connection, context, parties, clans, resolveRegionKey);
+        // Chat history and SayInExclusiveChannel are registered by ChatService above.
 
         // Follow/block storage is not implemented across players. Return explicit failure
         // instead of silently dropping requests or pretending they succeeded.

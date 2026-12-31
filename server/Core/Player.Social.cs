@@ -20,18 +20,10 @@ public partial class Player
         // GetParty is registered in Player.Party.cs so it can return the cluster registry snapshot.
 
         // GetSocial (2402) — รายชื่อเพื่อน/คำขอเป็นเพื่อน/บล็อก — client รอ .On<Social>
-        // (nexonSRC/SocialSystem.cs:908) ⇒ ตอบ Social ว่างทุกชุด (ยังไม่มีระบบเพื่อน)
+        // รายชื่อเพื่อนและคำขออ่านจาก SocialRegistry ที่แชร์ทั้ง cluster
         _connection.Recv(delegate(GetSocial msg, PacketHeader header)
         {
-            Send(new Social
-            {
-                FollowingEntityIds = Array.Empty<string>(),
-                FriendEntities = new(),
-                ReceivedFriendRequests = Array.Empty<string>(),
-                SentFriendRequests = Array.Empty<string>(),
-                BlockedEntityIds = Array.Empty<string>(),
-                FavoriteRegionOwners = Array.Empty<string>()
-            }, header.Seq);
+            SendCurrentSocialState(header.Seq);
         });
 
         // GetMemos (2439) — บันทึก (สัตว์/พืช/แร่ ที่เคยเจอ) — client รอ .On<Memos>

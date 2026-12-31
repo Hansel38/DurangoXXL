@@ -34,6 +34,8 @@ public class GameServer
     // Shared by every online player and every loaded island in this cluster.
     private readonly PartyRegistry _partyRegistry = new();
 
+    private readonly ChatService _chatService = new();
+
     private bool _shuttingDown;
 
     private double _nextPartyExpiryCheckAt;
@@ -59,6 +61,8 @@ public class GameServer
 
     /// <summary>Shared cluster-wide clan registry.</summary>
     public ClanRegistry Clans { get; set; }
+
+    public SocialRegistry Social { get; set; }
 
     /// <summary>โลกที่ผู้เล่นคนนี้อยู่ — ตกไปที่โลกตั้งต้นถ้ายังไม่มีระบบหลายเกาะ</summary>
     public World WorldOf(PlayerContext context) =>
@@ -241,6 +245,17 @@ public class GameServer
         }
     }
 
+    private void PublishSocialUpdates(IEnumerable<string> entityIds)
+    {
+        if (entityIds == null) return;
+        var sent = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string entityId in entityIds)
+        {
+            if (string.IsNullOrWhiteSpace(entityId) || !sent.Add(entityId)) continue;
+            ResolveOnlinePlayer(entityId)?.SendCurrentSocialState();
+        }
+    }
+
     /// <summary>Push a player's updated Member and prompt the client's clan cache to refresh.</summary>
     public void SendClanMemberUpdate(string entityId, Member member)
     {
@@ -329,7 +344,8 @@ public class GameServer
             // Keep it in _connections so GameServer.Process continues pumping it.
             radiotowerAuthenticated = true;
             _pendingAuth.Remove(connection);
-            RadiotowerSession.Register(connection, radiotowerContext);
+            RadiotowerSession.Register(connection, radiotowerContext, _chatService, _partyRegistry, Clans,
+                context => string.IsNullOrWhiteSpace(context?.RegionId) ? WorldOf(context).TerrainId : context.RegionId);
             connection.Send(new Conversations { _Conversations = Array.Empty<Conversation>() }, header.Seq);
             Console.WriteLine($"[radiotower] Terautentikasi: {tune.EntityId}");
         });
@@ -394,7 +410,8 @@ public class GameServer
                 bool flag = playerContext.EntityId == text;
                 World playerWorld = WorldOf(playerContext);
                 Player player = new(text, connection, playerWorld, playerContext, flag,
-                    Clans, GetPlayerContext, SendClanMemberUpdate, _partyRegistry, ResolveOnlinePlayer);
+                    Clans, GetPlayerContext, SendClanMemberUpdate, _partyRegistry, ResolveOnlinePlayer,
+                    Social, PublishSocialUpdates, _chatService);
                 _playersByEntityId[text] = player;
                 player.Closed += delegate
                 {
@@ -424,6 +441,7 @@ public class GameServer
         });
         connection.ConnetionClosed += delegate
         {
+            _chatService.Remove(connection);
             _connections.Remove(connection);
             _connectionDict.Remove(connection);
             _pendingAuth.Remove(connection);

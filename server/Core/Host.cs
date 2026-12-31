@@ -137,6 +137,9 @@ public class Host
     /// <summary>Cluster-wide clan registry shared by all islands and gameplay connections.</summary>
     public ClanRegistry Clans { get; private set; }
 
+    /// <summary>Persistent cluster-wide friend relationships, stored separately from character saves.</summary>
+    public SocialRegistry Social { get; private set; }
+
     public GameServer GameServer { get; private set; }
 
     public Gateway Gateway { get; private set; }
@@ -234,6 +237,7 @@ public class Host
         BanList.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "bans.json"));
         Clans = ClanRegistry.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "clans.json"));
         Clans.Reconcile(_contexts.Select(context => context.Player));
+        Social = SocialRegistry.Load(System.IO.Path.Combine(AppData.CombinePath(basePath), "social.json"));
     }
 
     public void Start(int gamePort, int gatewayPort, string publicHost, string androidBundlesDir, string assetsDir, string dataDir = null)
@@ -243,6 +247,7 @@ public class Host
         Worlds = new WorldRegistry(_clusterKey, GameServer.World, _worldCtx?.TerrainId);
         GameServer.Worlds = Worlds;
         GameServer.Clans = Clans;
+        GameServer.Social = Social;
         // ลงทะเบียนเกาะส่วนตัวของผู้เล่นที่โหลดมาแล้ว ก่อนมีคนเดินทางเข้า
         foreach (Context context in _contexts)
         {
@@ -283,6 +288,7 @@ public class Host
         // เซฟโลกทุกสล็อตก่อนปิด (ต้นฉบับ: Ctrl+C ผ่าน Server.EndServer → World.Save)
         _worldCtx?.Save(persistent: false);
         Clans?.Save();
+        Social?.Save();
     }
 
     /// <summary>
@@ -321,6 +327,15 @@ public class Host
         {
             ok = false;
             Console.WriteLine("[save] ⚠️ เซฟทะเบียน clan ไม่สำเร็จ: " + e.Message);
+        }
+        try
+        {
+            if (Social != null && !Social.Save()) ok = false;
+        }
+        catch (Exception e)
+        {
+            ok = false;
+            Console.WriteLine("[save] ⚠️ เซฟทะเบียน social ไม่สำเร็จ: " + e.Message);
         }
         foreach (Context context in _contexts)
         {

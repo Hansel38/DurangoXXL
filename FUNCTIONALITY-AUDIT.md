@@ -54,8 +54,9 @@ The game client was uploaded to ProjectDoorango in commit `6b59af6`: all 4,460 r
 | Pet grazing | Implementation exists; save notification fixed | Client interaction and restart checks |
 | Tutorial | Four `TutorialEvent` actions implemented | `GuideProgress` has no handler; verify client semantics before adding persistence |
 | Story progression | `RequestEpicWarp` and epic NPC interaction explicitly abort | Story quest engine and chapter destination data |
-| Friends / following / blocking | Mutation handlers explicitly abort | Persistent relationships and client notifications |
-| Parties | Party v1 implemented in PR #20: cluster-scoped membership, invitations, five-member cap, leadership transfer, leave/kick and disconnect cleanup; state is in-memory and not saved | Two-client in-game validation; party chat and shared sailing routes remain unimplemented |
+| Friends | `feature/social-chat-v1`: cluster-wide persistent friend requests, accept/refuse/cancel/remove and per-character friend type; registry uses `social.json` beside `clans.json`, not character saves | Two-client UI verification; follow/block and favorite islands remain unimplemented |
+| Chat | `feature/social-chat-v1`: Radiotower routes Region, Clan, Party and Personal Region text; bounded in-memory channel history; clan/party membership is checked before send/read | Two-client UI verification; private conversations, clan-war chat and history persistence remain unimplemented |
+| Parties | Party v1 merged in PR #20: cluster-scoped membership, invitations, five-member cap, leadership transfer, leave/kick and disconnect cleanup; state is in-memory; `feature/social-chat-v1` adds party chat routing | Two-client in-game validation; shared sailing routes remain unimplemented |
 | Clans | Handler presence alone does not establish functionality | Detailed state and protocol audit |
 | Player market listings | Registration aborts; history queries return empty results | Listings, purchases, settlement and persistence |
 | Shared music | Publishing and shared playback are unavailable | Shared storage and playback protocol |

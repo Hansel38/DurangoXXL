@@ -652,6 +652,157 @@ try
            !restoredClanNotifications.ChannelNotificationsEnabled[Shared.Chat.ChannelType.ClanWar],
         "clan notification settings restore on reconnect with a non-null response map");
 
+    // Persistent cluster-wide friend registry regression checks.
+    string socialTestDirectory = Path.Combine(Path.GetTempPath(), "durango-social-regression-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(socialTestDirectory);
+    string socialTestPath = Path.Combine(socialTestDirectory, "social.json");
+    try
+    {
+        SocialRegistry social = SocialRegistry.Load(socialTestPath);
+        var friendRequest = social.RequestFriend("social-character-a", "social-character-b", targetExists: true);
+        Expect(friendRequest.Success &&
+               social.GetSocial("social-character-a").SentFriendRequests.Contains("social-character-b") &&
+               social.GetSocial("social-character-b").ReceivedFriendRequests.Contains("social-character-a"),
+            "friend requests are mirrored into sender and recipient social snapshots");
+
+        Expect(!social.RequestFriend("social-character-a", "missing-character", targetExists: false).Success,
+            "friend requests reject unknown character identifiers");
+        Expect(!social.RequestFriend("social-character-a", "social-character-a", targetExists: true).Success,
+            "characters cannot send friend requests to themselves");
+
+        var acceptedFriend = social.AcceptFriendRequest("social-character-b", "social-character-a");
+        Expect(acceptedFriend.Success &&
+               social.GetSocial("social-character-a").FriendEntities.ContainsKey("social-character-b") &&
+               social.GetSocial("social-character-b").FriendEntities.ContainsKey("social-character-a") &&
+               social.GetSocial("social-character-a").SentFriendRequests.Length == 0 &&
+               social.GetSocial("social-character-b").ReceivedFriendRequests.Length == 0,
+            "accepting a request creates a reciprocal friendship and clears pending requests");
+
+        var promotedFriend = social.SetFriendType("social-character-a", "social-character-b", Shared.Player.FriendType.BestFriend);
+        Expect(promotedFriend.Success &&
+               social.GetFriendType("social-character-a", "social-character-b") == Shared.Player.FriendType.BestFriend &&
+               social.GetFriendType("social-character-b", "social-character-a") == Shared.Player.FriendType.JustFriend,
+            "best-friend status is stored per character without changing the other character preference");
+
+        SocialRegistry reloadedSocial = SocialRegistry.Load(socialTestPath);
+        Expect(reloadedSocial.GetSocial("social-character-a").FriendEntities.ContainsKey("social-character-b") &&
+               reloadedSocial.GetFriendType("social-character-a", "social-character-b") == Shared.Player.FriendType.BestFriend,
+            "friendship and friend type survive a registry reload");
+
+        var removedFriend = reloadedSocial.RemoveFriend("social-character-a", "social-character-b");
+        Expect(removedFriend.Success &&
+               !reloadedSocial.GetSocial("social-character-a").FriendEntities.ContainsKey("social-character-b") &&
+               !reloadedSocial.GetSocial("social-character-b").FriendEntities.ContainsKey("social-character-a"),
+            "removing a friend clears both sides of the relationship");
+
+        var secondRequest = reloadedSocial.RequestFriend("social-character-a", "social-character-c", targetExists: true);
+        var refusedRequest = reloadedSocial.RefuseFriendRequest("social-character-c", "social-character-a");
+        Expect(secondRequest.Success && refusedRequest.Success &&
+               reloadedSocial.GetSocial("social-character-a").SentFriendRequests.Length == 0 &&
+               reloadedSocial.GetSocial("social-character-c").ReceivedFriendRequests.Length == 0,
+            "refusing a friend request clears both pending queues");
+
+        var thirdRequest = reloadedSocial.RequestFriend("social-character-a", "social-character-d", targetExists: true);
+        var cancelledRequest = reloadedSocial.CancelFriendRequest("social-character-a", "social-character-d");
+        Expect(thirdRequest.Success && cancelledRequest.Success &&
+               reloadedSocial.GetSocial("social-character-d").ReceivedFriendRequests.Length == 0,
+            "cancelling a sent friend request clears the recipient queue");
+    }
+    finally
+    {
+        if (Directory.Exists(socialTestDirectory)) Directory.Delete(socialTestDirectory, recursive: true);
+    }
+
+    // Radiotower region-chat wire and cross-client fan-out regression checks.
+    var chatPeerListener = new TcpListener(IPAddress.Loopback, 0);
+    chatPeerListener.Start();
+    using var chatPeerClientSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+    chatPeerClientSocket.Connect(chatPeerListener.LocalEndpoint);
+    using var chatPeerServerSocket = chatPeerListener.AcceptSocket();
+    chatPeerListener.Stop();
+
+    var chatPeerClient = new Connection(chatPeerClientSocket);
+    var chatPeerServer = new Connection(chatPeerServerSocket);
+    chatPeerClient.StartReceive();
+
+    var chatContextA = new PlayerContext();
+    chatContextA.Initialize(null);
+    chatContextA.RegionId = "chat-regression-region";
+    var chatContextB = new PlayerContext();
+    chatContextB.Initialize(null);
+    chatContextB.RegionId = "chat-regression-region";
+
+    var chatService = new ChatService();
+    var chatPartyRegistry = new PartyRegistry();
+    chatService.Register(sending, chatContextA, chatPartyRegistry, null, pc => pc.RegionId);
+    chatService.Register(chatPeerServer, chatContextB, chatPartyRegistry, null, pc => pc.RegionId);
+    chatPeerServer.StartReceive();
+
+    SayInExclusiveChannel senderEcho = default;
+    SayInExclusiveChannel peerEcho = default;
+    ChatLogs peerHistory = default;
+    bool senderReceivedChat = false;
+    bool peerReceivedChat = false;
+    bool peerReceivedHistory = false;
+    receiving.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
+    {
+        senderEcho = msg;
+        senderReceivedChat = true;
+    });
+    chatPeerClient.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
+    {
+        peerEcho = msg;
+        peerReceivedChat = true;
+    });
+    chatPeerClient.Recv(delegate(ChatLogs msg, PacketHeader header)
+    {
+        peerHistory = msg;
+        peerReceivedHistory = true;
+    });
+    receiving.Send(new SayInExclusiveChannel
+    {
+        ChannelType = Shared.Chat.ChannelType.Region,
+        Message = new Message_
+        {
+            Body = new RadioTalk { Text = "hello from the first client" }
+        }
+    });
+
+    var chatFanoutDeadline = DateTime.UtcNow.AddSeconds(3);
+    while ((!senderReceivedChat || !peerReceivedChat) && DateTime.UtcNow < chatFanoutDeadline)
+    {
+        sending.Process();
+        receiving.Process();
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(senderReceivedChat && peerReceivedChat &&
+           senderEcho.Message.EntityId == chatContextA.EntityId &&
+           peerEcho.Message.EntityId == chatContextA.EntityId &&
+           peerEcho.Message.Body is RadioTalk peerTalk && peerTalk.Text == "hello from the first client",
+        "Radiotower region chat echoes to the sender and reaches another client on the same region");
+
+    chatPeerClient.Send(new GetLatestChatLog
+    {
+        ChannelType = Shared.Chat.ChannelType.Region,
+        Limit = 20
+    });
+    var chatHistoryDeadline = DateTime.UtcNow.AddSeconds(3);
+    while (!peerReceivedHistory && DateTime.UtcNow < chatHistoryDeadline)
+    {
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
+           peerHistory.Logs[0].EntityId == chatContextA.EntityId,
+        "Radiotower chat history returns the bounded latest messages for the authorized region");
+    chatService.Remove(sending);
+    chatService.Remove(chatPeerServer);
+    chatPeerClient.Close();
+    chatPeerServer.Close();
+
     WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
     var manager = (AnimalManager)RuntimeHelpers.GetUninitializedObject(typeof(AnimalManager));
     Set(manager, "_rng", new Random(7));
