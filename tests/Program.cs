@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using Durango.Network;
 using Durango.Online;
 using Messages;
+using Newtonsoft.Json.Linq;
 
 const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 static void Set(object target, string field, object value) =>
@@ -17,6 +18,69 @@ static void Expect(bool condition, string message)
     if (!condition) throw new Exception(message);
     Console.WriteLine("PASS " + message);
 }
+
+// Match the exact FoundPlayersJson wire contract decoded from the supported client DLL.
+var playerSearchContexts = new[]
+{
+    new PlayerContext
+    {
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = "search-mayra",
+            PlayerName = "Mayra"
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = "search-mayra",
+            Name = "Mayra",
+            Freq = 77
+        }
+    },
+    new PlayerContext
+    {
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = "search-axel",
+            PlayerName = "Axel"
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = "search-axel",
+            Name = "Axel",
+            Freq = 99
+        }
+    },
+    new PlayerContext
+    {
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = "search-maya",
+            PlayerName = "Maya"
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = "search-maya",
+            Name = "Maya",
+            Freq = 77
+        }
+    }
+};
+JArray filteredPlayerSearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
+    playerSearchContexts, "may", "77")["players"]!;
+Expect(filteredPlayerSearch.Count == 1 &&
+       (string)filteredPlayerSearch[0]!["entity_id"] == "search-mayra" &&
+       (string)filteredPlayerSearch[0]!["name"] == "Mayra" &&
+       (int)filteredPlayerSearch[0]!["freq"] == 77,
+    "public player search returns FoundPlayersJson players with case-insensitive name and exact frequency filtering");
+JArray allPlayerSearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
+    playerSearchContexts, "", "")["players"]!;
+Expect(allPlayerSearch.Count == 3 &&
+       (string)allPlayerSearch[0]!["name"] == "Axel",
+    "public player search supports the unfiltered player-list tab and sorts results deterministically");
+JArray invalidFrequencySearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
+    playerSearchContexts, "", "not-a-frequency")["players"]!;
+Expect(invalidFrequencySearch.Count == 0,
+    "public player search returns an empty result for an invalid frequency filter");
 
 // Cluster-scoped Party v1 state machine. The fake clock makes invitation expiry deterministic.
 double partyClock = 1000.0;
