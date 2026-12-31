@@ -281,21 +281,16 @@ public sealed class PartyRegistry
         lock (_gate)
         {
             var affected = ExpireInvitationsLocked(_clock());
-            bool changed = false;
-
             if (_partyByInvitee.TryGetValue(entityId ?? string.Empty, out string invitePartyId) &&
                 _parties.TryGetValue(invitePartyId, out PartyRecord inviteParty))
             {
                 RemoveInvitationLocked(inviteParty, entityId);
                 TouchParty(inviteParty, affected);
                 affected.Add(entityId);
-                changed = true;
             }
 
             if (_partyByMember.ContainsKey(entityId ?? string.Empty))
-            {
-                if (RemoveMemberLocked(entityId, affected, out _)) changed = true;
-            }
+                RemoveMemberLocked(entityId, affected, out _);
 
             return Result(true, null, affected);
         }
