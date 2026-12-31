@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -30,6 +31,84 @@ Expect(personalTemplates.SequenceEqual(Enumerable.Range(1, 5).Select(i => "pe10g
 TerrainLoader.TerrainDir = Path.Combine(Durango.Utils.Json.DataDir, "terrains");
 
 RegionCatalog.Load(Path.Combine(Durango.Utils.Json.DataDir, "assets"));
+
+// Centralized launcher-account authentication and stable character ownership.
+string authTempDir = Path.Combine(Path.GetTempPath(), "durango-auth-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(authTempDir);
+string authDatabasePath = Path.Combine(authTempDir, "accounts.sqlite3");
+try
+{
+    const string legacyKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const string accountId = "regression-player";
+    const string email = "regression-player@example.test";
+    const string password = "Durango-Test-Pass-2026!";
+    var authStore = new AccountAuthStore(authDatabasePath);
+    AccountAuthSession registered = authStore.Register(accountId, email, password, legacyKey);
+    Expect(registered.AccountId == accountId && registered.Email == email &&
+           registered.SessionToken.Length == 64 && registered.GameAccountKey.Length == 64,
+        "server registration creates a session and game key without returning a password");
+    Expect(authStore.ResolveOwnerKey(registered.GameAccountKey) == legacyKey,
+        "registered account adopts the existing character owner key");
+    // Release pooled SQLite handles before inspecting the database/WAL files on Windows.
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    string authStorageText = string.Join(
+        Environment.NewLine,
+        Directory.GetFiles(authTempDir).Select(file => Encoding.UTF8.GetString(File.ReadAllBytes(file))));
+    Expect(!authStorageText.Contains(password, StringComparison.Ordinal) &&
+           !authStorageText.Contains(registered.SessionToken, StringComparison.Ordinal) &&
+           !authStorageText.Contains(registered.GameAccountKey, StringComparison.Ordinal),
+        "server database and SQLite WAL store password and session credentials only as hashes");
+    var restartedAuthStore = new AccountAuthStore(authDatabasePath);
+    AccountAuthSession restartedLogin = restartedAuthStore.Login(accountId, email, password);
+    Expect(restartedAuthStore.ResolveOwnerKey(restartedLogin.GameAccountKey) == legacyKey,
+        "server account credentials and character ownership survive a server restart");
+    AccountAuthIdentity identity = authStore.FindSession(registered.SessionToken);
+    Expect(identity?.AccountId == accountId && identity.Email == email,
+        "server session token resolves the registered account identity");
+
+    AccountAuthSession loginById = authStore.Login(accountId, email, password);
+    AccountAuthSession loginByEmail = authStore.Login(accountId, email.ToUpperInvariant(), password);
+    Expect(authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey &&
+           authStore.ResolveOwnerKey(loginByEmail.GameAccountKey) == legacyKey,
+        "account ID and email login both recover the same character ownership");
+    bool mismatchedEmailRejected = false;
+    try { authStore.Login(accountId, "wrong@example.test", password); }
+    catch (AccountAuthException e) { mismatchedEmailRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
+    Expect(mismatchedEmailRejected, "server rejects a correct password paired with the wrong email");
+    Expect(loginById.GameAccountKey != registered.GameAccountKey,
+        "each login receives a separate revocable game access key");
+
+    bool badPasswordRejected = false;
+    try { authStore.Login(accountId, email, "incorrect-password"); }
+    catch (AccountAuthException e) { badPasswordRejected = e.StatusCode == HttpStatusCode.Unauthorized; }
+    Expect(badPasswordRejected, "server rejects an incorrect account password");
+
+    bool duplicateRejected = false;
+    try { authStore.Register(accountId, "other@example.test", password, null); }
+    catch (AccountAuthException e) { duplicateRejected = e.StatusCode == HttpStatusCode.Conflict; }
+    Expect(duplicateRejected, "server rejects duplicate account IDs");
+
+    bool duplicateEmailRejected = false;
+    try { authStore.Register("another-player", email, password, null); }
+    catch (AccountAuthException e) { duplicateEmailRejected = e.StatusCode == HttpStatusCode.Conflict; }
+    Expect(duplicateEmailRejected, "server rejects duplicate email addresses");
+
+    Expect(authStore.RevokeSession(registered.SessionToken) &&
+           authStore.FindSession(registered.SessionToken) == null &&
+           authStore.ResolveOwnerKey(registered.GameAccountKey) == null,
+        "logout revokes both launcher session and its game access key");
+    Expect(authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey,
+        "revoking one login does not invalidate another active device session");
+}
+finally
+{
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    foreach (string file in Directory.GetFiles(authTempDir))
+    {
+        try { File.Delete(file); } catch (IOException) { }
+    }
+    Directory.Delete(authTempDir, recursive: true);
+}
 
 // Clan registry persistence and client HTTP DTO shape.
 string clanTempPath = System.IO.Path.Combine(

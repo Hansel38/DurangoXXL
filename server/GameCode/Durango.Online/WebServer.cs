@@ -192,6 +192,7 @@ public class WebServer
 	private readonly Queue<HttpListenerContext> _contextQueue = new Queue<HttpListenerContext>();
 
 	private readonly LinkedList<KeyValuePair<HttpListenerContext, Response>> _responseList = new LinkedList<KeyValuePair<HttpListenerContext, Response>>();
+	private readonly SemaphoreSlim _backgroundRouteSlots = new SemaphoreSlim(4, 4);
 	private const int MaxRequestBodyBytes = 128 * 1024;
 
 	private static string _lastLogLine;
@@ -303,6 +304,9 @@ public class WebServer
 	public Dictionary<string, RouteFunction> GetRoute { get; private set; }
 
 	public Dictionary<string, RouteFunction> PostRoute { get; private set; }
+
+	/// <summary>Routes executed on worker threads so password hashing never stalls the game loop.</summary>
+	public HashSet<string> BackgroundRoutes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 	public event Func<string, RouteFunction> UnhandledUrl;
 
@@ -475,6 +479,20 @@ public class WebServer
 				HttpListenerContext httpListenerContext = pending[i];
 				try
 				{
+					string requestPath = StripPrefix(httpListenerContext.Request.Url.AbsolutePath);
+					if (BackgroundRoutes.Contains(requestPath))
+					{
+						if (_backgroundRouteSlots.Wait(0))
+						{
+							if (ThreadPool.QueueUserWorkItem(_ => ProcessBackground(httpListenerContext)))
+							{
+								continue;
+							}
+							_backgroundRouteSlots.Release();
+						}
+						RejectBackgroundBusy(httpListenerContext);
+						continue;
+					}
 					Response value = Process(httpListenerContext);
 					_responseList.AddLast(new KeyValuePair<HttpListenerContext, Response>(httpListenerContext, value));
 				}
@@ -679,6 +697,61 @@ public class WebServer
 		}
 		string rest = path.Substring(p.Length);
 		return rest.StartsWith("/") ? rest : "/" + rest;
+	}
+
+	private void ProcessBackground(HttpListenerContext context)
+	{
+		try
+		{
+			Response response = Process(context);
+			using (MemoryStream buffer = new MemoryStream())
+			{
+				response.Write(buffer);
+				byte[] body = buffer.ToArray();
+				context.Response.StatusCode = (int)response.StatusCode;
+				if (response.ContentType != null) context.Response.ContentType = response.ContentType;
+				if (!string.IsNullOrEmpty(response.Location))
+					context.Response.Headers["Location"] = response.Location;
+				context.Response.SendChunked = false;
+				context.Response.ContentLength64 = body.Length;
+				context.Response.OutputStream.Write(body, 0, body.Length);
+			}
+			LogRepeatable(string.Format("[web] {0} {1} -> {2}",
+				context.Request.HttpMethod, context.Request.Url.PathAndQuery, (int)response.StatusCode));
+		}
+		catch (Exception ex)
+		{
+			Console.WriteLine("[web] background route error: " + ex);
+			try
+			{
+				context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
+				context.Response.Close();
+			}
+			catch (Exception) { }
+		}
+		finally
+		{
+			try { context.Response.Close(); } catch (Exception) { }
+			_backgroundRouteSlots.Release();
+		}
+	}
+
+	private static void RejectBackgroundBusy(HttpListenerContext context)
+	{
+		try
+		{
+			byte[] body = Encoding.UTF8.GetBytes("{\"error\":\"auth_busy\"}");
+			context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+			context.Response.ContentType = "application/json; charset=utf-8";
+			context.Response.Headers["Cache-Control"] = "no-store";
+			context.Response.ContentLength64 = body.Length;
+			context.Response.OutputStream.Write(body, 0, body.Length);
+		}
+		catch (Exception) { }
+		finally
+		{
+			try { context.Response.Close(); } catch (Exception) { }
+		}
 	}
 
 	private Response Process(HttpListenerContext context)

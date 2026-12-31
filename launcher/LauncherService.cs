@@ -17,6 +17,8 @@ public record RepositorySnapshot(string Commit, string Url, RepositoryFile[] Fil
 }
 public record TransferProgress(string Message, double Percent);
 public record Preferences(string Gateway = "http://127.0.0.1:8190", bool AutoStart = true);
+public sealed record LauncherAccountIdentity(string AccountId, string Email);
+public sealed record LauncherAuthResult(LauncherAccountSession Session, LauncherAccountIdentity Identity);
 
 public sealed class LauncherService : IDisposable
 {
@@ -128,6 +130,125 @@ public sealed class LauncherService : IDisposable
     /// Applies the selected identity to the client config. The game must be closed:
     /// the client reads this value during startup and all launches share this game folder.
     /// </summary>
+    public async Task<LauncherAuthResult> RegisterAccountAsync(
+        string gateway, string accountId, string email, string password,
+        string legacyAccountKey, CancellationToken token)
+    {
+        EnsureSecureAccountGateway(gateway);
+        var fields = new Dictionary<string, string>
+        {
+            ["account_id"] = accountId,
+            ["email"] = email,
+            ["password"] = password
+        };
+        if (!string.IsNullOrWhiteSpace(legacyAccountKey))
+            fields["legacy_account_key"] = legacyAccountKey;
+
+        var result = await SendAuthRequestAsync(
+            gateway, System.Net.Http.HttpMethod.Post, "auth/register", fields, null, token);
+        EnsureAuthSuccess(result.Status, result.Body);
+        using var json = JsonDocument.Parse(result.Body);
+        return ParseAuthSession(gateway, json.RootElement);
+    }
+
+    public async Task<LauncherAuthResult> LoginAccountAsync(
+        string gateway, string accountId, string email, string password, CancellationToken token)
+    {
+        EnsureSecureAccountGateway(gateway);
+        var fields = new Dictionary<string, string>
+        {
+            ["account_id"] = accountId,
+            ["email"] = email,
+            ["password"] = password
+        };
+        var result = await SendAuthRequestAsync(
+            gateway, System.Net.Http.HttpMethod.Post, "auth/login", fields, null, token);
+        EnsureAuthSuccess(result.Status, result.Body);
+        using var json = JsonDocument.Parse(result.Body);
+        return ParseAuthSession(gateway, json.RootElement);
+    }
+
+    public async Task<LauncherAccountIdentity?> GetAccountIdentityAsync(
+        LauncherAccountSession session, CancellationToken token = default)
+    {
+        EnsureSecureAccountGateway(session.Gateway);
+        var result = await SendAuthRequestAsync(
+            session.Gateway, System.Net.Http.HttpMethod.Get, "auth/me", null, session.SessionToken, token);
+        if (result.Status == System.Net.HttpStatusCode.Unauthorized) return null;
+        EnsureAuthSuccess(result.Status, result.Body);
+        using var json = JsonDocument.Parse(result.Body);
+        string accountId = json.RootElement.GetProperty("account_id").GetString() ?? "";
+        string email = json.RootElement.GetProperty("email").GetString() ?? "";
+        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(email))
+            throw new InvalidOperationException("The server returned an invalid account identity.");
+        return new LauncherAccountIdentity(accountId, email);
+    }
+
+    public async Task LogoutAccountAsync(LauncherAccountSession session, CancellationToken token = default)
+    {
+        EnsureSecureAccountGateway(session.Gateway);
+        var result = await SendAuthRequestAsync(
+            session.Gateway, System.Net.Http.HttpMethod.Post, "auth/logout",
+            new Dictionary<string, string>(), session.SessionToken, token);
+        if (result.Status == System.Net.HttpStatusCode.Unauthorized) return;
+        EnsureAuthSuccess(result.Status, result.Body);
+    }
+
+    private async Task<(System.Net.HttpStatusCode Status, string Body)> SendAuthRequestAsync(
+        string gateway, System.Net.Http.HttpMethod method, string path,
+        Dictionary<string, string>? fields, string? bearerToken, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        using var request = new HttpRequestMessage(method, new Uri(ParseGateway(gateway), path));
+        if (fields != null) request.Content = new FormUrlEncodedContent(fields);
+        if (!string.IsNullOrWhiteSpace(bearerToken))
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
+
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token);
+        string body = await response.Content.ReadAsStringAsync(timeout.Token);
+        return (response.StatusCode, body);
+    }
+
+    private static LauncherAuthResult ParseAuthSession(string gateway, JsonElement root)
+    {
+        string accountId = root.GetProperty("account_id").GetString() ?? "";
+        string email = root.GetProperty("email").GetString() ?? "";
+        string sessionToken = root.GetProperty("session_token").GetString() ?? "";
+        string gameAccountKey = root.GetProperty("game_account_key").GetString() ?? "";
+        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(email) ||
+            sessionToken.Length != 64 || gameAccountKey.Length != 64 ||
+            !sessionToken.All(Uri.IsHexDigit) || !gameAccountKey.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("The server returned an invalid login session.");
+        return new LauncherAuthResult(
+            new LauncherAccountSession(NormalizeGateway(gateway), sessionToken, gameAccountKey),
+            new LauncherAccountIdentity(accountId, email));
+    }
+
+    private static void EnsureAuthSuccess(System.Net.HttpStatusCode status, string body)
+    {
+        if ((int)status >= 200 && (int)status < 300) return;
+        string? message = null;
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            if (json.RootElement.TryGetProperty("message", out var value))
+                message = value.GetString();
+        }
+        catch (JsonException) { }
+        throw new InvalidOperationException(string.IsNullOrWhiteSpace(message)
+            ? $"Account server returned HTTP {(int)status}."
+            : message);
+    }
+
+    public static void EnsureSecureAccountGateway(string gateway)
+    {
+        Uri uri = ParseGateway(gateway);
+        if (uri.Scheme != "https" && !uri.IsLoopback)
+            throw new InvalidOperationException(
+                "Account credentials may only be sent over HTTPS. Use HTTPS for a remote server; HTTP is allowed only for localhost testing.");
+    }
+
     public void SaveAccountKey(string accountKey)
     {
         if (GameRunning)

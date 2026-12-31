@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,7 +11,9 @@ namespace ProjectDoorango;
 public partial class MainWindow : Window
 {
     readonly LauncherService service;
-    readonly AccountProfileStore accounts;
+    readonly LauncherAuthSessionStore authSessions;
+    LauncherAccountSession? activeSession;
+    string? activeAccountId;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(8) };
     Preferences prefs;
     RepositorySnapshot? release;
@@ -24,21 +27,29 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.preview = preview;
         service = new LauncherService(root, Log);
-        accounts = new AccountProfileStore();
-
-        string configuredAccountKey = service.ReadAccountKey();
-        accounts.InitializeFromConfig(configuredAccountKey);
-        AccountProfile? activeAccount = accounts.ActiveProfile;
-        if (!preview && activeAccount != null &&
-            !string.Equals(configuredAccountKey, activeAccount.AccountKey, StringComparison.Ordinal) &&
-            !service.GameRunning)
-        {
-            service.SaveAccountKey(activeAccount.AccountKey);
-            Log("Applied the selected account identity to the client configuration.");
-        }
-
+        authSessions = new LauncherAuthSessionStore();
         prefs = service.LoadPreferences();
         ServerAddressInput.Text = prefs.Gateway;
+
+        try
+        {
+            activeSession = authSessions.Load();
+        }
+        catch (InvalidOperationException error)
+        {
+            activeSession = null;
+            MessageBox.Show(this, error.Message, "Saved account session", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        if (!preview && activeSession != null &&
+            string.Equals(LauncherService.NormalizeGateway(activeSession.Gateway),
+                LauncherService.NormalizeGateway(prefs.Gateway), StringComparison.OrdinalIgnoreCase) &&
+            !service.GameRunning &&
+            !string.Equals(service.ReadAccountKey(), activeSession.GameAccountKey, StringComparison.Ordinal))
+        {
+            service.SaveAccountKey(activeSession.GameAccountKey);
+        }
+
         UpdateControls();
         SetServerStatus(false, "Checking server…");
         Log("Durango launcher ready.");
@@ -52,6 +63,7 @@ public partial class MainWindow : Window
         timer.Tick += async (_, _) => await RefreshStatus();
         Loaded += async (_, _) =>
         {
+            await VerifySavedSession();
             await RefreshStatus();
             timer.Start();
         };
@@ -72,23 +84,26 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             OperationText.Text = message;
-            ReadyDescription.Text = accounts.ActiveProfile == null
+            ReadyDescription.Text = activeSession == null
                 ? "Register or log in to continue."
-                : "Your account is ready. Connect to a server and press Play.";
+                : "Signed in. Connect to your server and press Play.";
         });
     }
 
     void UpdateControls()
     {
-        AccountProfile? active = accounts.ActiveProfile;
-        AccountStatusText.Text = active == null ? "Signed out" : active.Name;
+        bool signedIn = activeSession != null;
+        AccountStatusText.Text = signedIn ? (activeAccountId ?? "Signed in") : "Signed out";
+        RegisterButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
+        LoginButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
+        LogoutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
         ClientVersion.Text = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.5";
 
         PlayButton.Content = service.GameInstalled ? "▶   Play" : "↓   Install game";
-        PlayButton.IsEnabled = !busy && (!service.GameInstalled || active != null);
+        PlayButton.IsEnabled = !busy && (!service.GameInstalled || signedIn);
         RegisterButton.IsEnabled = !busy && !service.GameRunning;
-        LoginButton.IsEnabled = !busy && !service.GameRunning && accounts.Profiles.Count > 0;
-        LogoutButton.IsEnabled = !busy && !service.GameRunning && active != null;
+        LoginButton.IsEnabled = !busy && !service.GameRunning;
+        LogoutButton.IsEnabled = !busy && !service.GameRunning && signedIn;
         ConnectButton.IsEnabled = !busy && !service.GameRunning;
         ServerAddressInput.IsEnabled = !busy && !service.GameRunning;
     }
@@ -183,6 +198,9 @@ public partial class MainWindow : Window
         await Run("Connecting to server…", async token =>
         {
             string gateway = LauncherService.NormalizeGateway(ServerAddressInput.Text);
+            if (activeSession != null &&
+                !string.Equals(activeSession.Gateway, gateway, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Sign out of the current account before changing servers.");
             if (!await service.IsOnlineAsync(gateway, token))
                 throw new InvalidOperationException("The server did not respond. Check the address and make sure the server is running.");
 
@@ -195,152 +213,262 @@ public partial class MainWindow : Window
         });
     }
 
-    void RegisterAccount(object sender, RoutedEventArgs e)
+    async void RegisterAccount(object sender, RoutedEventArgs e)
     {
-        if (service.GameRunning) return;
-        string? name = ShowTextDialog(
-            "Register",
-            "Create a local Durango account",
-            "Account name");
-        if (string.IsNullOrWhiteSpace(name)) return;
+        if (service.GameRunning || activeSession != null) return;
+        RegistrationInput? input = ShowRegistrationDialog();
+        if (input == null) return;
+        RegistrationInput credentials = input;
 
         try
         {
-            AccountProfile profile = accounts.Create(name);
-            ActivateProfile(profile);
-            OperationText.Text = "Account registered and ready.";
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(this, error.Message, "Register", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    void LoginAccount(object sender, RoutedEventArgs e)
-    {
-        if (service.GameRunning) return;
-        IReadOnlyList<AccountProfile> profiles = accounts.Profiles;
-        if (profiles.Count == 0)
-        {
-            MessageBox.Show(this, "Register an account first.", "Login", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        AccountProfile? selected = ShowProfileDialog(profiles, accounts.ActiveProfile);
-        if (selected == null) return;
-        try
-        {
-            ActivateProfile(selected);
-            OperationText.Text = "Logged in.";
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(this, error.Message, "Login", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    void ActivateProfile(AccountProfile profile)
-    {
-        if (service.GameRunning)
-            throw new InvalidOperationException("Close Durango before changing accounts.");
-
-        service.SaveAccountKey(profile.AccountKey);
-        accounts.Activate(profile.Id);
-        UpdateControls();
-        Log("Account selected: " + profile.Name);
-    }
-
-    void LogoutAccount(object sender, RoutedEventArgs e)
-    {
-        if (service.GameRunning) return;
-        try
-        {
-            service.SaveAccountKey(string.Empty);
-            accounts.Logout();
-            UpdateControls();
-            OperationText.Text = "Logged out.";
-            ReadyDescription.Text = "Register or log in to continue.";
-            Log("Logged out. Server characters and saves are unchanged.");
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(this, error.Message, "Logout", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    string? ShowTextDialog(string title, string heading, string placeholder)
-    {
-        var dialog = new Window
-        {
-            Title = title,
-            Owner = this,
-            Width = 390,
-            Height = 218,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = new SolidColorBrush(Color.FromRgb(249, 250, 255)),
-            Foreground = new SolidColorBrush(Color.FromRgb(25, 26, 58))
-        };
-        var input = new TextBox { Margin = new Thickness(0, 14, 0, 16), Height = 42 };
-        input.ToolTip = placeholder;
-        var confirm = new Button { Content = "Register", MinWidth = 100, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinWidth = 88, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
-        string? value = null;
-        confirm.Click += (_, _) =>
-        {
-            value = input.Text.Trim();
-            if (value.Length == 0)
+            await Run("Creating your account…", async token =>
             {
-                MessageBox.Show(dialog, "Enter an account name.", title, MessageBoxButton.OK, MessageBoxImage.Information);
+                string gateway = LauncherService.NormalizeGateway(ServerAddressInput.Text);
+                if (!await service.IsOnlineAsync(gateway, token))
+                    throw new InvalidOperationException("Connect to an available server before registering.");
+
+                // An existing offserver.txt identity is adopted on first registration,
+                // preserving characters created before central accounts were introduced.
+                string legacyKey = service.ReadAccountKey();
+                LauncherAuthResult auth = await service.RegisterAccountAsync(
+                    gateway, credentials.AccountId, credentials.Email, credentials.Password, legacyKey, token);
+                service.SaveAccountKey(auth.Session.GameAccountKey);
+                service.SavePreferences(new Preferences(gateway, false));
+                authSessions.Save(auth.Session);
+                activeSession = auth.Session;
+                activeAccountId = auth.Identity.AccountId;
+                prefs = new Preferences(gateway, false);
+                ServerAddressInput.Text = gateway;
+                OperationText.Text = "Account registered.";
+                Log("Server account registration succeeded.");
+            });
+        }
+        finally
+        {
+            input = null;
+        }
+    }
+
+    async void LoginAccount(object sender, RoutedEventArgs e)
+    {
+        if (service.GameRunning || activeSession != null) return;
+        LoginInput? input = ShowLoginDialog();
+        if (input == null) return;
+        LoginInput credentials = input;
+
+        try
+        {
+            await Run("Signing in…", async token =>
+            {
+                string gateway = LauncherService.NormalizeGateway(ServerAddressInput.Text);
+                if (!await service.IsOnlineAsync(gateway, token))
+                    throw new InvalidOperationException("Connect to an available server before logging in.");
+
+                LauncherAuthResult auth = await service.LoginAccountAsync(
+                    gateway, credentials.AccountId, credentials.Email, credentials.Password, token);
+                service.SaveAccountKey(auth.Session.GameAccountKey);
+                service.SavePreferences(new Preferences(gateway, false));
+                authSessions.Save(auth.Session);
+                activeSession = auth.Session;
+                activeAccountId = auth.Identity.AccountId;
+                prefs = new Preferences(gateway, false);
+                ServerAddressInput.Text = gateway;
+                OperationText.Text = "Signed in.";
+                Log("Server account login succeeded.");
+            });
+        }
+        finally
+        {
+            input = null;
+        }
+    }
+
+    async void LogoutAccount(object sender, RoutedEventArgs e)
+    {
+        if (service.GameRunning || activeSession == null) return;
+        LauncherAccountSession session = activeSession;
+        await Run("Signing out…", async token =>
+        {
+            await service.LogoutAccountAsync(session, token);
+            service.SaveAccountKey(string.Empty);
+            authSessions.Clear();
+            activeSession = null;
+            activeAccountId = null;
+            UpdateControls();
+            OperationText.Text = "Signed out.";
+            ReadyDescription.Text = "Log in with another account to continue.";
+            Log("Server session revoked and local game identity cleared.");
+        });
+    }
+
+    async Task VerifySavedSession()
+    {
+        if (activeSession == null || preview) return;
+        try
+        {
+            LauncherAccountIdentity? identity = await service.GetAccountIdentityAsync(activeSession);
+            if (identity == null)
+            {
+                authSessions.Clear();
+                if (!service.GameRunning) service.SaveAccountKey(string.Empty);
+                activeSession = null;
+                activeAccountId = null;
+                OperationText.Text = "Your session expired. Please log in again.";
+                UpdateControls();
                 return;
             }
-            dialog.DialogResult = true;
-        };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        actions.Children.Add(confirm);
-        actions.Children.Add(cancel);
-        var panel = new StackPanel { Margin = new Thickness(24) };
-        panel.Children.Add(new TextBlock { Text = heading, FontSize = 19, FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(input);
-        panel.Children.Add(actions);
-        dialog.Content = panel;
-        return dialog.ShowDialog() == true ? value : null;
+
+            activeAccountId = identity.AccountId;
+            bool sameServer = string.Equals(
+                LauncherService.NormalizeGateway(activeSession.Gateway),
+                LauncherService.NormalizeGateway(prefs.Gateway),
+                StringComparison.OrdinalIgnoreCase);
+            if (sameServer && !service.GameRunning &&
+                !string.Equals(service.ReadAccountKey(), activeSession.GameAccountKey, StringComparison.Ordinal))
+                service.SaveAccountKey(activeSession.GameAccountKey);
+            authSessions.Save(activeSession);
+            UpdateControls();
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            // Keep the encrypted session during temporary outages. It is revalidated
+            // on the next launch/connection rather than silently signing the player out.
+            OperationText.Text = "Saved session · server verification unavailable.";
+            ReadyDescription.Text = "Reconnect to verify your account before playing.";
+        }
     }
 
-    AccountProfile? ShowProfileDialog(IReadOnlyList<AccountProfile> profiles, AccountProfile? active)
+    sealed record RegistrationInput(string AccountId, string Email, string Password);
+    sealed record LoginInput(string AccountId, string Email, string Password);
+
+    RegistrationInput? ShowRegistrationDialog()
     {
-        var dialog = new Window
+        var dialog = CreateAccountDialog("Register", "Create your Durango account", 440);
+        var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
+        var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
+        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
+        var confirmPassword = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
+        var panel = (StackPanel)dialog.Content;
+        AddDialogField(panel, "Account ID", accountId);
+        AddDialogField(panel, "Password (8–128 characters)", password);
+        AddDialogField(panel, "Email", email);
+        AddDialogField(panel, "Confirm password", confirmPassword);
+        var buttons = AddDialogButtons(panel, "Register", dialog, () =>
         {
-            Title = "Login",
-            Owner = this,
-            Width = 390,
-            Height = 218,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = new SolidColorBrush(Color.FromRgb(249, 250, 255)),
-            Foreground = new SolidColorBrush(Color.FromRgb(25, 26, 58))
-        };
-        var picker = new ComboBox
+            if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrWhiteSpace(email.Text))
+                throw new InvalidOperationException("Enter an account ID and email address.");
+            if (password.Password.Length < 8 || password.Password.Length > 128)
+                throw new InvalidOperationException("Password must be between 8 and 128 characters.");
+            if (!string.Equals(password.Password, confirmPassword.Password, StringComparison.Ordinal))
+                throw new InvalidOperationException("The password confirmation does not match.");
+            return new RegistrationInput(accountId.Text.Trim(), email.Text.Trim(), password.Password);
+        });
+        bool accepted = dialog.ShowDialog() == true;
+        password.Clear();
+        confirmPassword.Clear();
+        return accepted ? (RegistrationInput?)buttons.Result : null;
+    }
+
+    LoginInput? ShowLoginDialog()
+    {
+        var dialog = CreateAccountDialog("Login", "Sign in to your account", 370);
+        var accountId = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
+        var password = new PasswordBox { Height = 40, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(10, 8, 10, 8) };
+        var email = new TextBox { Height = 40, Margin = new Thickness(0, 6, 0, 10) };
+        var panel = (StackPanel)dialog.Content;
+        AddDialogField(panel, "Account ID", accountId);
+        AddDialogField(panel, "Password", password);
+        AddDialogField(panel, "Email", email);
+        var buttons = AddDialogButtons(panel, "Login", dialog, () =>
         {
-            ItemsSource = profiles.OrderBy(p => p.Name).ToList(),
-            DisplayMemberPath = "Name",
-            SelectedItem = active ?? profiles[0],
-            Height = 42,
-            Margin = new Thickness(0, 14, 0, 16),
-            Padding = new Thickness(8)
+            if (string.IsNullOrWhiteSpace(accountId.Text) || string.IsNullOrWhiteSpace(email.Text) ||
+                string.IsNullOrEmpty(password.Password))
+                throw new InvalidOperationException("Enter your account ID, email, and password.");
+            return new LoginInput(accountId.Text.Trim(), email.Text.Trim(), password.Password);
+        });
+        bool accepted = dialog.ShowDialog() == true;
+        password.Clear();
+        return accepted ? (LoginInput?)buttons.Result : null;
+    }
+
+    Window CreateAccountDialog(string title, string heading, double height) => new()
+    {
+        Title = title,
+        Owner = this,
+        Width = 420,
+        Height = height,
+        ResizeMode = ResizeMode.NoResize,
+        WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        Background = new SolidColorBrush(Color.FromRgb(249, 250, 255)),
+        Foreground = new SolidColorBrush(Color.FromRgb(25, 26, 58)),
+        Content = new StackPanel
+        {
+            Margin = new Thickness(26),
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = heading,
+                    FontSize = 20,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 0, 0, 10)
+                }
+            }
+        }
+    };
+
+    static void AddDialogField(StackPanel panel, string label, Control control)
+    {
+        panel.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(80, 91, 120))
+        });
+        panel.Children.Add(control);
+    }
+
+    sealed class AccountDialogButtons
+    {
+        public object? Result { get; set; }
+    }
+
+    static AccountDialogButtons AddDialogButtons(
+        StackPanel panel, string caption, Window dialog, Func<object> createResult)
+    {
+        var state = new AccountDialogButtons();
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 0, 0)
         };
-        var confirm = new Button { Content = "Login", MinWidth = 100, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinWidth = 88, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
-        confirm.Click += (_, _) => dialog.DialogResult = picker.SelectedItem != null;
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var confirm = new Button { Content = caption, MinWidth = 105, IsDefault = true };
+        var cancel = new Button
+        {
+            Content = "Cancel",
+            MinWidth = 88,
+            IsCancel = true,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        confirm.Click += (_, _) =>
+        {
+            try
+            {
+                state.Result = createResult();
+                dialog.DialogResult = true;
+            }
+            catch (InvalidOperationException error)
+            {
+                MessageBox.Show(dialog, error.Message, caption, MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        };
         actions.Children.Add(confirm);
         actions.Children.Add(cancel);
-        var panel = new StackPanel { Margin = new Thickness(24) };
-        panel.Children.Add(new TextBlock { Text = "Choose an account", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(picker);
         panel.Children.Add(actions);
-        dialog.Content = panel;
-        return dialog.ShowDialog() == true ? picker.SelectedItem as AccountProfile : null;
+        return state;
     }
 
     async void Play(object sender, RoutedEventArgs e)
@@ -355,11 +483,14 @@ public partial class MainWindow : Window
                 return;
             }
 
-            AccountProfile? active = accounts.ActiveProfile;
+            LauncherAccountSession? active = activeSession;
             if (active == null)
                 throw new InvalidOperationException("Register or log in before playing.");
 
             string gateway = LauncherService.NormalizeGateway(ServerAddressInput.Text);
+            if (!string.Equals(active.Gateway, gateway, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Sign out and log in to the selected server before playing.");
+            LauncherService.EnsureSecureAccountGateway(gateway);
             if (!await service.IsOnlineAsync(gateway, token))
             {
                 if (!LauncherService.CanStartLocal(gateway))

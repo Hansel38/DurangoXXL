@@ -113,6 +113,36 @@ internal static class LauncherChecks
             signedOutProfiles.InitializeFromConfig("");
             Check(signedOutProfiles.ActiveProfile == null,
                   "signed-out state stays signed out after launcher restart");
+
+            string authSessionPath = Path.Combine(root, "auth-session.v1.dat");
+            var authSessionStore = new LauncherAuthSessionStore(authSessionPath);
+            var authSession = new LauncherAccountSession(
+                "http://127.0.0.1:8190",
+                new string('a', 64),
+                new string('b', 64));
+            authSessionStore.Save(authSession);
+            byte[] encryptedAuthSession = File.ReadAllBytes(authSessionPath);
+            string encryptedAuthText = Encoding.UTF8.GetString(encryptedAuthSession);
+            Check(!encryptedAuthText.Contains(authSession.SessionToken, StringComparison.Ordinal) &&
+                  !encryptedAuthText.Contains(authSession.GameAccountKey, StringComparison.Ordinal),
+                  "server session token and game key are DPAPI encrypted on the client");
+            Check(!encryptedAuthText.Contains("test-player", StringComparison.Ordinal) &&
+                  !encryptedAuthText.Contains("example.test", StringComparison.Ordinal) &&
+                  !encryptedAuthText.Contains("password", StringComparison.OrdinalIgnoreCase),
+                  "account ID, email, and password are not persisted in the client session cache");
+            var restoredAuthSession = authSessionStore.Load();
+            Check(restoredAuthSession == authSession,
+                  "encrypted server login session survives launcher restart");
+            authSessionStore.Clear();
+            Check(!File.Exists(authSessionPath) && authSessionStore.Load() == null,
+                  "client logout clears the cached server session");
+            LauncherService.EnsureSecureAccountGateway("http://127.0.0.1:8190");
+            Check(true, "localhost account authentication permits HTTP for development");
+            await Reject(() => { LauncherService.EnsureSecureAccountGateway("http://example.com"); return Task.CompletedTask; },
+                "remote account authentication rejects plain HTTP");
+            LauncherService.EnsureSecureAccountGateway("https://example.com");
+            Check(true, "remote account authentication accepts HTTPS");
+
             Check(LauncherService.NormalizeGateway("192.168.1.20") == "http://192.168.1.20:8190", "bare IP defaults to gateway port 8190");
             Check(LauncherService.NormalizeGateway("example.com:8290") == "http://example.com:8290", "custom gateway port preserved");
             Check(LauncherService.NormalizeGateway("https://example.com") == "https://example.com", "HTTPS gateway preserved");

@@ -35,6 +35,10 @@ public class Gateway
 
     private readonly Host _host;
 
+    private AccountAuthStore _authStore;
+    private readonly object _authRateLock = new object();
+    private readonly Dictionary<string, Queue<long>> _authRequestTimes = new Dictionary<string, Queue<long>>(StringComparer.OrdinalIgnoreCase);
+
     public int Port { get; private set; }
 
     public string PublicHost { get; set; }
@@ -86,7 +90,19 @@ public class Gateway
     public void Start(int port)
     {
         Port = port;
+        // Keep account records next to the persistent player/world saves, not inside the
+        // replaceable game asset directory. Program sets AppData.BasePath to <data parent>/AppData-nx.
+        string dataRoot = !string.IsNullOrWhiteSpace(AppData.BasePath)
+            ? AppData.BasePath
+            : (!string.IsNullOrWhiteSpace(DataDir)
+                ? DataDir
+                : (!string.IsNullOrWhiteSpace(Json.DataDir) ? Json.DataDir : AppContext.BaseDirectory));
+        _authStore = new AccountAuthStore(Path.Combine(dataRoot, "auth", "accounts.sqlite3"));
         _webServer = new WebServer(port);
+        _webServer.BackgroundRoutes.Add("/auth/register");
+        _webServer.BackgroundRoutes.Add("/auth/login");
+        _webServer.BackgroundRoutes.Add("/auth/me");
+        _webServer.BackgroundRoutes.Add("/auth/logout");
         RegisterRoutes();
     }
 
@@ -96,6 +112,85 @@ public class Gateway
 
     private void RegisterRoutes()
     {
+        // Launcher authentication is separate from the game's /accounts and /sessions protocol.
+        // Password hashing runs on WebServer worker threads, not on the 120 TPS game loop.
+        _webServer.PostRoute["/auth/register"] = (HttpListenerRequest request, Dictionary<string, string> fields) =>
+        {
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required",
+                    "Account registration requires HTTPS except on the local server machine.");
+            if (!AllowAuthAttempt(request))
+                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
+
+            try
+            {
+                string legacyRaw = ReadPostValue(fields, "legacy_account_key");
+                string legacyKey = AccountKeys.Normalize(legacyRaw);
+                if (!string.IsNullOrWhiteSpace(legacyRaw) && legacyKey == null)
+                    throw new AccountAuthException(HttpStatusCode.BadRequest, "The existing game identity is invalid.");
+
+                AccountAuthSession session = _authStore.Register(
+                    ReadPostValue(fields, "account_id"),
+                    ReadPostValue(fields, "email"),
+                    ReadPostValue(fields, "password"),
+                    legacyKey);
+                Console.WriteLine($"[auth] registered account '{session.AccountId}'");
+                return AuthSessionJson(session);
+            }
+            catch (AccountAuthException error)
+            {
+                return AuthError(error.StatusCode, "registration_failed", error.Message);
+            }
+        };
+
+        _webServer.PostRoute["/auth/login"] = (HttpListenerRequest request, Dictionary<string, string> fields) =>
+        {
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required",
+                    "Account login requires HTTPS except on the local server machine.");
+            if (!AllowAuthAttempt(request))
+                return AuthError((HttpStatusCode)429, "rate_limited", "Too many account requests. Please try again in one minute.");
+
+            try
+            {
+                AccountAuthSession session = _authStore.Login(
+                    ReadPostValue(fields, "account_id"),
+                    ReadPostValue(fields, "email"),
+                    ReadPostValue(fields, "password"));
+                Console.WriteLine($"[auth] login succeeded for '{session.AccountId}'");
+                return AuthSessionJson(session);
+            }
+            catch (AccountAuthException error)
+            {
+                return AuthError(error.StatusCode, "login_failed", error.Message);
+            }
+        };
+
+        _webServer.GetRoute["/auth/me"] = (HttpListenerRequest request, Dictionary<string, string> _) =>
+        {
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required", "HTTPS is required.");
+            string token = ReadBearerToken(request);
+            AccountAuthIdentity identity = _authStore.FindSession(token);
+            if (identity == null)
+                return AuthError(HttpStatusCode.Unauthorized, "invalid_session", "Please log in again.");
+            return new WebServer.JsonResponse(new JObject
+            {
+                ["account_id"] = identity.AccountId,
+                ["email"] = identity.Email
+            }.ToString());
+        };
+
+        _webServer.PostRoute["/auth/logout"] = (HttpListenerRequest request, Dictionary<string, string> _) =>
+        {
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required", "HTTPS is required.");
+            string token = ReadBearerToken(request);
+            if (!_authStore.RevokeSession(token))
+                return AuthError(HttpStatusCode.Unauthorized, "invalid_session", "The session is already signed out or expired.");
+            return new WebServer.JsonResponse(new JObject { ["logged_out"] = true }.ToString());
+        };
+
         _webServer.GetRoute["/knock"] = delegate(HttpListenerRequest request, Dictionary<string, string> postData)
         {
             string platform = PlatformKey(request.QueryString.Get("platform"));
@@ -137,17 +232,21 @@ public class Gateway
         _webServer.PostRoute["/sessions"] = delegate(HttpListenerRequest request, Dictionary<string, string> postData)
         {
             string remoteIp = request?.RemoteEndPoint?.Address?.ToString() ?? "?";
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required",
+                    "Game account sessions require HTTPS except on the local server machine.");
 
             // [5 ก.ย. 2026] กุญแจบัญชี — ตัวเกมส่งมาในช่อง account_id อยู่แล้วทุกคำขอ
             // (client/Durango.System/Platform.cs:118 BuildSessionForm) แต่ต้นฉบับคืนค่าว่างเสมอ
             // จึงแพตช์ฝั่งเกมให้คืนกุญแจประจำเครื่อง (ดูเหตุผลเต็มที่ Support/AccountKeys)
             // ⚠️ ไม่มีกุญแจ = ปฏิเสธ ไม่ใช่ปล่อยผ่านแบบเดิม — ตัวเกมรุ่นเก่าที่ยังไม่แพตช์ต้องเข้าไม่ได้
-            string ownerKey = AccountKeys.Normalize(postData.Get("account_id"));
+            string gameAccountKey = AccountKeys.Normalize(postData?.Get("account_id"));
+            string ownerKey = gameAccountKey == null ? null : _authStore.ResolveOwnerKey(gameAccountKey);
             if (ownerKey == null)
             {
-                Console.WriteLine($"[gateway] /sessions ปฏิเสธ {remoteIp} — ไม่มีกุญแจบัญชี (ตัวเกมเก่า?)");
+                Console.WriteLine($"[gateway] /sessions ปฏิเสธ {remoteIp} — account key ไม่ได้ผูกกับ session บัญชีที่ใช้งานอยู่");
                 return new WebServer.JsonResponse(
-                    new JObject { ["error"] = "no_account_key" }.ToString(), HttpStatusCode.Unauthorized);
+                    new JObject { ["error"] = "unauthorized_account" }.ToString(), HttpStatusCode.Unauthorized);
             }
 
             if (BanList.IsBanned(ownerKey))
@@ -351,13 +450,17 @@ public class Gateway
         // ตัวเกมส่ง account_id มากับคำขอนี้อยู่แล้ว (Clusters.RequestAccounts ใช้ BuildSessionForm)
         _webServer.PostRoute["/accounts"] = delegate(HttpListenerRequest request, Dictionary<string, string> postData)
         {
-            string key = AccountKeys.Normalize(postData.Get("account_id"));
-            if (key == null)
+            if (!IsAuthTransportAllowed(request))
+                return AuthError((HttpStatusCode)426, "https_required",
+                    "Game account data requires HTTPS except on the local server machine.");
+            string gameAccountKey = AccountKeys.Normalize(postData?.Get("account_id"));
+            string ownerKey = gameAccountKey == null ? null : _authStore.ResolveOwnerKey(gameAccountKey);
+            if (ownerKey == null)
             {
-                // ไม่มีกุญแจ = ไม่มีบัญชี ⇒ ไม่มีตัวละคร (ไม่ใช่ "เห็นทุกตัว" แบบเดิม)
+                // No valid launcher session means no account-owned characters are exposed.
                 return new WebServer.JsonResponse(Json.Write(Host.EmptyAccount()));
             }
-            return new WebServer.JsonResponse(Json.Write(_host.BuildAccount(key)));
+            return new WebServer.JsonResponse(Json.Write(_host.BuildAccount(ownerKey)));
         };
 
         // [5 ก.ย. 2026] /health — ตัวเลขสุขภาพเซิร์ฟสำหรับคนดูแล (ตัวเกมไม่ได้เรียกเส้นนี้)
@@ -848,6 +951,82 @@ public class Gateway
     }
 
     /// <summary>หา context จาก Authorization header (session token — client ใส่ทุก request แบบ auth)</summary>
+    private bool AllowAuthAttempt(HttpListenerRequest request)
+    {
+        string clientIp = request?.RemoteEndPoint?.Address?.ToString() ?? "unknown";
+        IPAddress remote = request?.RemoteEndPoint?.Address;
+        if (remote != null && IPAddress.IsLoopback(remote))
+        {
+            string forwarded = request.Headers["X-Forwarded-For"];
+            string first = forwarded?.Split(',')[0].Trim();
+            if (IPAddress.TryParse(first, out IPAddress forwardedIp))
+                clientIp = forwardedIp.ToString();
+        }
+
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        lock (_authRateLock)
+        {
+            if (!_authRequestTimes.TryGetValue(clientIp, out Queue<long> attempts))
+            {
+                attempts = new Queue<long>();
+                _authRequestTimes[clientIp] = attempts;
+            }
+
+            while (attempts.Count > 0 && attempts.Peek() <= now - 60)
+                attempts.Dequeue();
+            if (attempts.Count >= 10)
+                return false;
+
+            attempts.Enqueue(now);
+            if (_authRequestTimes.Count > 2048)
+            {
+                foreach (string staleIp in _authRequestTimes
+                    .Where(entry => entry.Value.Count == 0 || entry.Value.Peek() <= now - 60)
+                    .Select(entry => entry.Key).ToArray())
+                    _authRequestTimes.Remove(staleIp);
+            }
+            return true;
+        }
+    }
+
+    private static string ReadPostValue(Dictionary<string, string> fields, string name) =>
+        fields != null && fields.TryGetValue(name, out string value) ? value : null;
+
+    private static string ReadBearerToken(HttpListenerRequest request)
+    {
+        string header = request?.Headers?["Authorization"];
+        const string prefix = "Bearer ";
+        return !string.IsNullOrWhiteSpace(header) &&
+               header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? header.Substring(prefix.Length).Trim()
+            : null;
+    }
+
+    private static bool IsAuthTransportAllowed(HttpListenerRequest request)
+    {
+        if (request == null) return false;
+        if (request.IsSecureConnection) return true;
+        IPAddress remote = request.RemoteEndPoint?.Address;
+        return remote != null && IPAddress.IsLoopback(remote);
+    }
+
+    private static WebServer.Response AuthSessionJson(AccountAuthSession session) =>
+        new WebServer.JsonResponse(new JObject
+        {
+            ["account_id"] = session.AccountId,
+            ["email"] = session.Email,
+            ["session_token"] = session.SessionToken,
+            ["game_account_key"] = session.GameAccountKey,
+            ["expires_in_seconds"] = AccountAuthStore.SessionLifetimeSeconds
+        }.ToString());
+
+    private static WebServer.Response AuthError(HttpStatusCode status, string code, string message) =>
+        new WebServer.JsonResponse(new JObject
+        {
+            ["error"] = code,
+            ["message"] = message
+        }.ToString(), status);
+
     private static WebServer.Response Forbidden() =>
         new WebServer.TextResponse("text/plain", "403 Forbidden", HttpStatusCode.Forbidden);
 
@@ -910,17 +1089,45 @@ public class Gateway
 
     private string RootUrl(HttpListenerRequest request)
     {
+        string scheme = request?.IsSecureConnection == true ? "https" : "http";
+        IPAddress remote = request?.RemoteEndPoint?.Address;
+        bool trustedLocalProxy = remote != null && IPAddress.IsLoopback(remote);
+
+        // Only trust forwarded origin headers when the TCP peer is loopback. This supports
+        // a same-machine TLS reverse proxy without allowing arbitrary Internet clients
+        // to rewrite URLs returned by /knock.
+        if (trustedLocalProxy)
+        {
+            string forwardedProto = request.Headers["X-Forwarded-Proto"]?.Split(',')[0].Trim();
+            if (string.Equals(forwardedProto, "https", StringComparison.OrdinalIgnoreCase))
+                scheme = "https";
+            else if (string.Equals(forwardedProto, "http", StringComparison.OrdinalIgnoreCase))
+                scheme = "http";
+
+            string forwardedHost = request.Headers["X-Forwarded-Host"]?.Split(',')[0].Trim();
+            if (!string.IsNullOrWhiteSpace(forwardedHost) &&
+                Uri.TryCreate(scheme + "://" + forwardedHost, UriKind.Absolute, out Uri forwardedUri) &&
+                string.IsNullOrEmpty(forwardedUri.UserInfo) &&
+                forwardedUri.AbsolutePath == "/" &&
+                string.IsNullOrEmpty(forwardedUri.Query) &&
+                string.IsNullOrEmpty(forwardedUri.Fragment))
+            {
+                return forwardedUri.GetLeftPart(UriPartial.Authority);
+            }
+        }
+
         if (!string.IsNullOrEmpty(PublicHost))
         {
-            return $"http://{PublicHost}:{Port}";
+            return $"{scheme}://{PublicHost}:{Port}";
         }
-        string host = request.UserHostName;
+
+        string host = request?.UserHostName;
         if (string.IsNullOrEmpty(host))
         {
-            return $"http://127.0.0.1:{Port}";
+            return $"{scheme}://127.0.0.1:{Port}";
         }
-        if (host.Contains(':')) return "http://" + host;
-        return $"http://{host}:{Port}";
+        if (host.Contains(':')) return scheme + "://" + host;
+        return $"{scheme}://{host}:{Port}";
     }
 
     /// <summary>ต้นฉบับ Gateway.cs:46 — iPhonePlayer→ios, Android→android, อื่น ๆ→windows</summary>
