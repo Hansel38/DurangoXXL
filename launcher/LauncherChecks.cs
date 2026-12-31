@@ -143,6 +143,91 @@ internal static class LauncherChecks
             LauncherService.EnsureSecureAccountGateway("https://example.com");
             Check(true, "remote account authentication accepts HTTPS");
 
+            async Task<string> CaptureLoginRequest(Func<string, Task> sendRequest)
+            {
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                string capturedBody = string.Empty;
+                Task response = Task.Run(async () =>
+                {
+                    using var socket = await listener.AcceptTcpClientAsync();
+                    await using var stream = socket.GetStream();
+                    var headerBytes = new List<byte>();
+                    byte[] oneByte = new byte[1];
+                    while (true)
+                    {
+                        int count = await stream.ReadAsync(oneByte, 0, 1);
+                        if (count == 0) throw new IOException("Login request ended before its headers were complete.");
+                        headerBytes.Add(oneByte[0]);
+                        int length = headerBytes.Count;
+                        if (length >= 4 &&
+                            headerBytes[length - 4] == 13 && headerBytes[length - 3] == 10 &&
+                            headerBytes[length - 2] == 13 && headerBytes[length - 1] == 10)
+                            break;
+                    }
+
+                    string headers = Encoding.ASCII.GetString(headerBytes.ToArray());
+                    string contentLengthHeader = headers.Split("\\r\\n", StringSplitOptions.RemoveEmptyEntries)
+                        .FirstOrDefault(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        ?? throw new IOException("Login request did not include Content-Length.");
+                    int bodyLength = int.Parse(contentLengthHeader.Split(':', 2)[1].Trim());
+                    byte[] body = new byte[bodyLength];
+                    int offset = 0;
+                    while (offset < body.Length)
+                    {
+                        int read = await stream.ReadAsync(body.AsMemory(offset));
+                        if (read == 0) throw new IOException("Login request body was incomplete.");
+                        offset += read;
+                    }
+                    capturedBody = Encoding.ASCII.GetString(body);
+
+                    byte[] responseBody = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+                    {
+                        account_id = "regression-player",
+                        email = "regression-player@example.test",
+                        session_token = new string('c', 64),
+                        game_account_key = new string('d', 64)
+                    }));
+                    byte[] responseHeaders = Encoding.ASCII.GetBytes(
+                        $"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {responseBody.Length}\\r\\nConnection: close\\r\\n\\r\\n");
+                    await stream.WriteAsync(responseHeaders);
+                    await stream.WriteAsync(responseBody);
+                });
+
+                try { await sendRequest($"http://127.0.0.1:{port}"); }
+                finally
+                {
+                    await response;
+                    listener.Stop();
+                }
+                return capturedBody;
+            }
+
+            using (var loginProbe = new LauncherService(Path.Combine(root, "login-request-probe"), _ => { }))
+            {
+                string requestBody = await CaptureLoginRequest(async gateway =>
+                {
+                    LauncherAuthResult login = await loginProbe.LoginAccountAsync(
+                        gateway, "regression-player", "password-only-test", CancellationToken.None);
+                    Check(login.Identity.AccountId == "regression-player" &&
+                          login.Session.SessionToken.Length == 64 && login.Session.GameAccountKey.Length == 64,
+                        "password-only login parses the server session");
+                });
+
+                var loginFields = requestBody.Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(part => part.Split('=', 2))
+                    .ToDictionary(pair => Uri.UnescapeDataString(pair[0]),
+                                  pair => pair.Length > 1 ? Uri.UnescapeDataString(pair[1]) : string.Empty);
+                Check(loginFields.Count == 2 &&
+                      loginFields.TryGetValue("account_id", out string? loginAccountId) &&
+                      loginAccountId == "regression-player" &&
+                      loginFields.TryGetValue("password", out string? loginPassword) &&
+                      loginPassword == "password-only-test" &&
+                      !loginFields.ContainsKey("email"),
+                    "launcher login sends Account ID and password without an email field");
+            }
+
             Check(LauncherService.NormalizeGateway("192.168.1.20") == "http://192.168.1.20:8190", "bare IP defaults to gateway port 8190");
             Check(LauncherService.NormalizeGateway("example.com:8290") == "http://example.com:8290", "custom gateway port preserved");
             Check(LauncherService.NormalizeGateway("https://example.com") == "https://example.com", "HTTPS gateway preserved");
