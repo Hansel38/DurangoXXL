@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/server-account-auth
+      - feature/character-owner-migration
   pull_request:
     branches:
       - main
@@ -29,6 +30,12 @@ jobs:
 
       - name: Restore launcher
         run: dotnet restore .\launcher\ProjectDoorango.Launcher.csproj
+
+      - name: Build guarded character-owner migration tool
+        run: dotnet build .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release
+
+      - name: Run character-owner migration self-test
+        run: dotnet run --project .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release --no-build -- --self-test
 
       - name: Build server and regression checks
         run: dotnet build .\tests\RegressionChecks.csproj -c Release --no-restore

@@ -93,6 +93,46 @@ try
     catch (AccountAuthException e) { duplicateEmailRejected = e.StatusCode == HttpStatusCode.Conflict; }
     Expect(duplicateEmailRejected, "server rejects duplicate email addresses");
 
+    bool activeSessionKeyRejected = false;
+    try
+    {
+        authStore.Register(
+            "session-key-reuse",
+            "session-key-reuse@example.test",
+            password,
+            loginByEmail.GameAccountKey);
+    }
+    catch (AccountAuthException e)
+    {
+        activeSessionKeyRejected = e.StatusCode == HttpStatusCode.Conflict;
+    }
+    Expect(activeSessionKeyRejected,
+        "a live game-session key cannot accidentally become another account's legacy owner key");
+
+    const string secondAccountId = "independent-player";
+    const string secondEmail = "independent-player@example.test";
+    const string secondPassword = "Separate-Account-Secret-2026!";
+    AccountAuthSession secondAccount = authStore.Register(
+        secondAccountId, secondEmail, secondPassword, null);
+    string secondOwnerKey = authStore.ResolveOwnerKey(secondAccount.GameAccountKey);
+    Expect(!string.IsNullOrWhiteSpace(secondOwnerKey) &&
+           secondOwnerKey != legacyKey,
+        "a new account without a legacy identity receives its own stable owner key");
+
+    AccountAuthSession secondLogin = authStore.Login(secondAccountId, secondEmail, secondPassword);
+    Expect(authStore.ResolveOwnerKey(secondLogin.GameAccountKey) == secondOwnerKey &&
+           authStore.ResolveOwnerKey(loginById.GameAccountKey) == legacyKey,
+        "new-account login preserves its own character ownership without crossing accounts");
+
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    string completeAuthStorageText = string.Join(
+        Environment.NewLine,
+        Directory.GetFiles(authTempDir).Select(file => Encoding.UTF8.GetString(File.ReadAllBytes(file))));
+    Expect(!completeAuthStorageText.Contains(secondPassword, StringComparison.Ordinal) &&
+           !completeAuthStorageText.Contains(secondAccount.SessionToken, StringComparison.Ordinal) &&
+           !completeAuthStorageText.Contains(secondAccount.GameAccountKey, StringComparison.Ordinal),
+        "additional account passwords and session credentials are never persisted in plaintext");
+
     Expect(authStore.RevokeSession(registered.SessionToken) &&
            authStore.FindSession(registered.SessionToken) == null &&
            authStore.ResolveOwnerKey(registered.GameAccountKey) == null,

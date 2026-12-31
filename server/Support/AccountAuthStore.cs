@@ -81,9 +81,16 @@ public sealed class AccountAuthStore
                 throw new AccountAuthException(HttpStatusCode.BadRequest, "The existing game identity is invalid.");
         }
 
+        using var connection = Open();
+        if (!string.IsNullOrWhiteSpace(legacyAccountKey) && IsActiveGameAccessKey(connection, ownerKey))
+        {
+            throw new AccountAuthException(
+                HttpStatusCode.Conflict,
+                "This legacy key is still attached to an active account session. Sign out of that account before registering a different account.");
+        }
+
         byte[] salt = RandomNumberGenerator.GetBytes(PasswordSaltLength);
         byte[] passwordHash = HashPassword(password, salt);
-        using var connection = Open();
         using var transaction = connection.BeginTransaction();
         try
         {
@@ -286,6 +293,29 @@ VALUES ($account_id, $token_hash, $game_key_hash, $created_utc, $expires_utc, NU
         {
             CryptographicOperations.ZeroMemory(tokenHash);
             CryptographicOperations.ZeroMemory(gameKeyHash);
+        }
+    }
+
+    private static bool IsActiveGameAccessKey(SqliteConnection connection, string candidateKey)
+    {
+        byte[] keyHash = HashSecret(candidateKey);
+        try
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+SELECT 1
+FROM launcher_sessions
+WHERE game_key_hash = $key_hash
+  AND revoked_utc IS NULL
+  AND expires_utc > $now
+LIMIT 1;";
+            command.Parameters.Add("$key_hash", SqliteType.Blob).Value = keyHash;
+            command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            return command.ExecuteScalar() != null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyHash);
         }
     }
 
