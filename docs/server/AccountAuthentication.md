@@ -71,4 +71,4 @@ For public hosting, put a TLS reverse proxy such as Caddy in front of the server
 
 Email verification and password-reset flows are not part of this first account-authentication implementation.
 
-The Windows GitHub Actions workflow `account-auth-ci.yml` builds the server, regression project, and WPF launcher, then runs both regression suites.
+The Windows GitHub Actions workflow `account-auth-ci.yml` builds the server, regression project, WPF launcher, and guarded character-owner migration utility, then runs both regression suites.
