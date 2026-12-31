@@ -62,7 +62,7 @@ public sealed class SocialRegistry
 
             foreach (string key in Friends.Keys.ToArray())
             {
-                if (string.IsNullOrWhiteSpace(key) || !Enum.IsDefined(typeof(Shared.Player.FriendType), Friends[key]))
+                if (string.IsNullOrWhiteSpace(key) || Friends[key] < 0 || Friends[key] > 1)
                     Friends.Remove(key);
             }
 
@@ -175,7 +175,7 @@ public sealed class SocialRegistry
         }
     }
 
-    public Shared.Player.FriendType GetShared.Player.FriendType(string entityId, string friendEntityId)
+    public Shared.Player.FriendType GetFriendType(string entityId, string friendEntityId)
     {
         lock (_gate)
         {
@@ -300,7 +300,7 @@ public sealed class SocialRegistry
         }
     }
 
-    public OperationResult SetShared.Player.FriendType(string actorEntityId, string friendEntityId, Shared.Player.FriendType type)
+    public OperationResult SetFriendType(string actorEntityId, string friendEntityId, Shared.Player.FriendType type)
     {
         lock (_gate)
         {
