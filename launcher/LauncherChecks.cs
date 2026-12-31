@@ -168,7 +168,7 @@ internal static class LauncherChecks
                     }
 
                     string headers = Encoding.ASCII.GetString(headerBytes.ToArray());
-                    string contentLengthHeader = headers.Split("\\r\\n", StringSplitOptions.RemoveEmptyEntries)
+                    string contentLengthHeader = headers.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
                         .FirstOrDefault(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
                         ?? throw new IOException("Login request did not include Content-Length.");
                     int bodyLength = int.Parse(contentLengthHeader.Split(':', 2)[1].Trim());
@@ -190,7 +190,7 @@ internal static class LauncherChecks
                         game_account_key = new string('d', 64)
                     }));
                     byte[] responseHeaders = Encoding.ASCII.GetBytes(
-                        $"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {responseBody.Length}\\r\\nConnection: close\\r\\n\\r\\n");
+                        $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {responseBody.Length}\r\nConnection: close\r\n\r\n");
                     await stream.WriteAsync(responseHeaders);
                     await stream.WriteAsync(responseBody);
                 });
