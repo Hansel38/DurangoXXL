@@ -20,6 +20,8 @@ internal static class Program
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--self-test")
+                return SelfTest();
             return Run(args);
         }
         catch (Exception error)
@@ -196,6 +198,116 @@ internal static class Program
         Console.WriteLine("Original saves backed up to: " + backupDirectory);
         Console.WriteLine("Only owner_key was changed. Character data, inventory, pets, and island fields were preserved.");
         return 0;
+    }
+
+    private static int SelfTest()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "durango-owner-migration-" + Guid.NewGuid().ToString("N"));
+        string saveDirectory = Path.Combine(root, "offline", "nx");
+        string databasePath = Path.Combine(root, "auth", "accounts.sqlite3");
+        Directory.CreateDirectory(saveDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+
+        const string targetOwner = "target-owner-key";
+        const string oldOwner = "legacy-owner-key";
+        const string foreignOwner = "foreign-owner-key";
+
+        try
+        {
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadWriteCreate
+            }.ToString()))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = @"
+CREATE TABLE accounts (account_id TEXT PRIMARY KEY, owner_key TEXT NOT NULL UNIQUE);
+INSERT INTO accounts (account_id, owner_key) VALUES
+('migration-test', 'target-owner-key'),
+('other-account', 'foreign-owner-key');";
+                command.ExecuteNonQuery();
+            }
+
+            string slot1 = """{"player_slot":1,"player_info":{"player_name":"62950e70"}}""";
+            string slot2 = """{"player_slot":2,"owner_key":"legacy-owner-key","player_info":{"player_name":"Mayra","player_entity_id":"entity-mayra"},"inventory_items":[{"id":"kept-item"}],"personal_region_id":"personal-mayra"}""";
+            string slot3 = """{"player_slot":3,"owner_key":"different-owner-key","player_info":{"player_name":"Other"},"inventory_items":[]}""";
+            string slot4 = """{"player_slot":4,"owner_key":"foreign-owner-key","player_info":{"player_name":"Protected"},"inventory_items":[]}""";
+
+            File.WriteAllText(Path.Combine(saveDirectory, "1.player"), slot1);
+            File.WriteAllText(Path.Combine(saveDirectory, "2.player"), slot2);
+            File.WriteAllText(Path.Combine(saveDirectory, "3.player"), slot3);
+            File.WriteAllText(Path.Combine(saveDirectory, "4.player"), slot4);
+
+            string[] previewArgs =
+            {
+                databasePath, saveDirectory, "migration-test", "2", "Mayra", "--server-stopped", "--preview"
+            };
+            if (Run(previewArgs) != 0)
+                throw new InvalidOperationException("Migration preview did not complete.");
+            if (File.ReadAllText(Path.Combine(saveDirectory, "2.player")) != slot2)
+                throw new InvalidOperationException("Preview changed a player save.");
+
+            string[] applyArgs = previewArgs.ToArray();
+            applyArgs[^1] = "--apply";
+            if (Run(applyArgs) != 0)
+                throw new InvalidOperationException("Migration apply did not complete.");
+
+            JsonObject migrated = ParseObject(File.ReadAllText(Path.Combine(saveDirectory, "2.player")), "self-test slot 2");
+            if (ReadOptionalString(GetProperty(migrated, "owner_key")) != targetOwner)
+                throw new InvalidOperationException("Confirmed character did not receive the target owner.");
+            if (GetProperty(migrated, "personal_region_id")?.ToString() != "personal-mayra" ||
+                GetProperty(migrated, "inventory_items")?.ToJsonString() != "[{\"id\":\"kept-item\"}]")
+                throw new InvalidOperationException("Character data changed outside owner_key.");
+
+            JsonObject untouchedOrphan = ParseObject(File.ReadAllText(Path.Combine(saveDirectory, "1.player")), "self-test slot 1");
+            if (GetProperty(untouchedOrphan, "owner_key") != null)
+                throw new InvalidOperationException("Ownerless save was modified.");
+
+            JsonObject untouchedOther = ParseObject(File.ReadAllText(Path.Combine(saveDirectory, "3.player")), "self-test slot 3");
+            if (ReadOptionalString(GetProperty(untouchedOther, "owner_key")) != "different-owner-key")
+                throw new InvalidOperationException("Save with another owner key was modified.");
+
+            string backupDirectory = Directory.GetDirectories(saveDirectory, "_owner-migration-backup-*").Single();
+            if (File.ReadAllText(Path.Combine(backupDirectory, "2.player")) != slot2)
+                throw new InvalidOperationException("Original player save backup is missing or different.");
+
+            bool foreignOwnerRefused = false;
+            try
+            {
+                Run(new[]
+                {
+                    databasePath, saveDirectory, "migration-test", "4", "Protected", "--server-stopped", "--preview"
+                });
+            }
+            catch (InvalidOperationException)
+            {
+                foreignOwnerRefused = true;
+            }
+
+            if (!foreignOwnerRefused)
+                throw new InvalidOperationException("A save already owned by another registered account was not refused.");
+
+            JsonObject protectedSave = ParseObject(File.ReadAllText(Path.Combine(saveDirectory, "4.player")), "self-test slot 4");
+            if (ReadOptionalString(GetProperty(protectedSave, "owner_key")) != foreignOwner)
+                throw new InvalidOperationException("Refused foreign save was modified.");
+
+            Console.WriteLine("PASS migration preview is read-only");
+            Console.WriteLine("PASS migration changes only saves sharing the confirmed old owner key");
+            Console.WriteLine("PASS ownerless and differently owned saves remain unchanged");
+            Console.WriteLine("PASS migration preserves inventory and personal-island data");
+            Console.WriteLine("PASS migration creates an exact original backup");
+            Console.WriteLine("PASS migration refuses an owner key registered to another account");
+            return 0;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static void EnsureServerStopped()
