@@ -69,7 +69,7 @@ The launcher currently has no Playit configuration page. See [Playit's support d
 - **Launcher update:** close the launcher, download the latest EXE, and replace it in the same folder. Launcher self-update is not yet implemented.
 - **Game update:** open **Downloads**, choose **Check for updates**, then **Install / repair**. Existing client files are backed up; connection/account settings are preserved. Downloads currently use full archives.
 - **Saved progress:** saves belong to the server you play on. Keep local `AppData*` folders when moving or reinstalling a local server. Saves are excluded from GitHub.
-- **Account:** Register creates a local account-key identity; Login selects a saved identity; Logout clears the active identity without deleting server characters. These are local account profiles, not username/password accounts registered on the server. The profile vault is DPAPI-encrypted for the current Windows user; see [launcher/README.md](launcher/README.md#account-identity-scope).
+- **Account:** Register creates a server account with an Account ID, email address, and password. Login requires only the Account ID and password; email is not requested again. The launcher stores a revocable session in a Windows DPAPI-protected file at `%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat`. Logout revokes that session and clears its active game access key without deleting characters or server saves. See [launcher account documentation](launcher/README.md#account-identity-scope) and [server authentication details](docs/server/AccountAuthentication.md).
 - **Cannot connect:** verify the gateway address and port, confirm the server is online, and inspect `.launcher/launcher.log` for launcher diagnostics. The game log remains in the client folder.
 - Existing server folders are preserved. The bundled runtime remains version 0.1.0; future server-code updates require a new runtime release.
 
@@ -84,7 +84,7 @@ dotnet build server/DurangoServer.csproj -c Release
 dotnet run --project server/DurangoServer.csproj -c Release -- --data server/data --terrains server/data/terrains
 ```
 
-The complete client is included in `game/`. After cloning, copy `game/offserver.example.txt` to `game/offserver.txt` to connect to the local server. Set your own optional `account=` key before creating a character; your personal connection file is excluded from Git. Upstream client provenance: [ShuuuuShi/Durango-OffServer-Client](https://github.com/ShuuuuShi/Durango-OffServer-Client/releases).
+The complete client is included in `game/`. After cloning, copy `game/offserver.example.txt` to `game/offserver.txt` to set the local gateway connection. Register or log in through ProjectDoorango to let the launcher manage the session's `account=` game access key; do not manually reuse another player's key or commit `offserver.txt`. Existing legacy characters should be attached during the first registration from the PC that still has their original key. For a separately confirmed legacy-save migration, follow the preview-first procedure in [AccountAuthentication.md](docs/server/AccountAuthentication.md). Upstream client provenance: [ShuuuuShi/Durango-OffServer-Client](https://github.com/ShuuuuShi/Durango-OffServer-Client/releases).
 
 `PlayDurango.bat` is the existing Windows launcher; its server commands expect .NET at `C:\Program Files\dotnet\dotnet.exe`.
 
