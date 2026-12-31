@@ -81,21 +81,14 @@ public sealed class LauncherService : IDisposable
         this.log = log;
         Directory.CreateDirectory(State);
 
-        if (string.IsNullOrWhiteSpace(clientDirectory))
-        {
-            string savedPath = Path.Combine(State, "client-directory.txt");
-            if (File.Exists(savedPath))
-            {
-                string candidate = File.ReadAllText(savedPath).Trim();
-                if (Directory.Exists(candidate)) clientDirectory = candidate;
-            }
-        }
-
-        SetClientDirectory(clientDirectory ?? Path.Combine(Root, "game"), persist: false);
+        // The default client path is intentionally per launcher invocation.
+        // A second launcher must pass --client explicitly so instances never overwrite
+        // one shared "selected client" setting in the project root.
+        SetClientDirectory(clientDirectory ?? Path.Combine(Root, "game"));
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ProjectDoorango-Launcher/0.1");
     }
 
-    public void SetClientDirectory(string directory, bool persist = true)
+    public void SetClientDirectory(string directory)
     {
         if (GameRunning)
             throw new InvalidOperationException("Close the selected Durango client before changing its folder.");
@@ -122,8 +115,6 @@ public sealed class LauncherService : IDisposable
 
         Game = fullPath;
         Directory.CreateDirectory(ClientState);
-        if (persist)
-            AtomicWrite(Path.Combine(State, "client-directory.txt"), Game + Environment.NewLine);
     }
 
     private static bool IsSameOrInside(string path, string parent)
