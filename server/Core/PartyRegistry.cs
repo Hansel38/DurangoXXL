@@ -42,7 +42,7 @@ public sealed class PartyRegistry
         public string LeaderEntityId { get; }
         public IReadOnlyList<MemberSnapshot> Members { get; }
 
-        private Snapshot(PartyRecord party)
+        internal Snapshot(PartyRecord party)
         {
             Id = party.Id;
             LeaderEntityId = party.LeaderEntityId;
@@ -78,14 +78,14 @@ public sealed class PartyRegistry
         }
     }
 
-    private sealed class PartyRecord
+    internal sealed class PartyRecord
     {
         public string Id;
         public string LeaderEntityId;
         public readonly List<MemberRecord> Members = new();
     }
 
-    private sealed class MemberRecord
+    internal sealed class MemberRecord
     {
         public string EntityId;
         public bool Accepted;
