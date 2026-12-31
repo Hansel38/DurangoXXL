@@ -23,15 +23,7 @@ public partial class Player
         // (nexonSRC/SocialSystem.cs:908) ⇒ ตอบ Social ว่างทุกชุด (ยังไม่มีระบบเพื่อน)
         _connection.Recv(delegate(GetSocial msg, PacketHeader header)
         {
-            Send(new Social
-            {
-                FollowingEntityIds = Array.Empty<string>(),
-                FriendEntities = new(),
-                ReceivedFriendRequests = Array.Empty<string>(),
-                SentFriendRequests = Array.Empty<string>(),
-                BlockedEntityIds = Array.Empty<string>(),
-                FavoriteRegionOwners = Array.Empty<string>()
-            }, header.Seq);
+            SendCurrentSocialState(header.Seq);
         });
 
         // GetMemos (2439) — บันทึก (สัตว์/พืช/แร่ ที่เคยเจอ) — client รอ .On<Memos>
