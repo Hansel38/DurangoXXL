@@ -55,7 +55,7 @@ The game client was uploaded to ProjectDoorango in commit `6b59af6`: all 4,460 r
 | Tutorial | Four `TutorialEvent` actions implemented | `GuideProgress` has no handler; verify client semantics before adding persistence |
 | Story progression | `RequestEpicWarp` and epic NPC interaction explicitly abort | Story quest engine and chapter destination data |
 | Friends / following / blocking | Mutation handlers explicitly abort | Persistent relationships and client notifications |
-| Parties | Mutation handlers explicitly abort | Membership, invitations, leadership and disconnect behavior |
+| Parties | Party v1 implemented in PR #20: cluster-scoped membership, invitations, five-member cap, leadership transfer, leave/kick and disconnect cleanup; state is in-memory and not saved | Two-client in-game validation; party chat and shared sailing routes remain unimplemented |
 | Clans | Handler presence alone does not establish functionality | Detailed state and protocol audit |
 | Player market listings | Registration aborts; history queries return empty results | Listings, purchases, settlement and persistence |
 | Shared music | Publishing and shared playback are unavailable | Shared storage and playback protocol |

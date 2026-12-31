@@ -41,6 +41,10 @@ public partial class Player
 
     private readonly Action<string, Member> _notifyPlayerMember;
 
+    private readonly PartyRegistry _partyRegistry;
+
+    private readonly Func<string, Player> _resolveOnlinePlayer;
+
     private int _centerX;
 
     private int _centerY;
@@ -70,7 +74,8 @@ public partial class Player
 
     public Player(string entityId, Connection connection, World world, PlayerContext context, bool isLocalPlayer,
         ClanRegistry clanRegistry = null, Func<string, PlayerContext> resolvePlayerContext = null,
-        Action<string, Member> notifyPlayerMember = null)
+        Action<string, Member> notifyPlayerMember = null, PartyRegistry partyRegistry = null,
+        Func<string, Player> resolveOnlinePlayer = null)
     {
         EntityId = entityId;
         _connection = connection;
@@ -79,6 +84,8 @@ public partial class Player
         _clanRegistry = clanRegistry;
         _resolvePlayerContext = resolvePlayerContext;
         _notifyPlayerMember = notifyPlayerMember;
+        _partyRegistry = partyRegistry;
+        _resolveOnlinePlayer = resolveOnlinePlayer;
         IsLocalPlayer = isLocalPlayer;
         if (_context.AppearPlayer.Move.Movements == null || !IsLocalPlayer)
         {

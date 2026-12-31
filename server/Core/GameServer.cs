@@ -31,6 +31,13 @@ public class GameServer
 
     private readonly Dictionary<string, Player> _playersByEntityId = new(StringComparer.Ordinal);
 
+    // Shared by every online player and every loaded island in this cluster.
+    private readonly PartyRegistry _partyRegistry = new();
+
+    private bool _shuttingDown;
+
+    private double _nextPartyExpiryCheckAt;
+
     private readonly Dictionary<string, string> _sessionTokens = new();
 
     /// <summary>
@@ -76,6 +83,7 @@ public class GameServer
 
     public void Close()
     {
+        _shuttingDown = true;
         try
         {
             _listener.Close();
@@ -100,6 +108,14 @@ public class GameServer
         }
         DropStaleUnauthenticated();
         if (Worlds != null) Worlds.ProcessAll(); else World.Process();
+
+        double now = Gauge.CurrentTime;
+        if (now >= _nextPartyExpiryCheckAt)
+        {
+            _nextPartyExpiryCheckAt = now + 1.0;
+            PartyRegistry.OperationResult expiredInvitations = _partyRegistry.ExpireInvitations();
+            PublishPartyUpdates(expiredInvitations.AffectedEntityIds);
+        }
     }
 
     /// <summary>
@@ -207,6 +223,23 @@ public class GameServer
     /// </summary>
     [CanBeNull]
     public PlayerContext GetPlayerContext(string entityId) => _playerContexts.Get(entityId);
+
+    private Player ResolveOnlinePlayer(string entityId)
+    {
+        if (string.IsNullOrEmpty(entityId)) return null;
+        return _playersByEntityId.TryGetValue(entityId, out Player player) ? player : null;
+    }
+
+    private void PublishPartyUpdates(IEnumerable<string> entityIds)
+    {
+        if (entityIds == null) return;
+        var sent = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string entityId in entityIds)
+        {
+            if (string.IsNullOrEmpty(entityId) || !sent.Add(entityId)) continue;
+            ResolveOnlinePlayer(entityId)?.SendCurrentPartyState();
+        }
+    }
 
     /// <summary>Push a player's updated Member and prompt the client's clan cache to refresh.</summary>
     public void SendClanMemberUpdate(string entityId, Member member)
@@ -360,12 +393,17 @@ public class GameServer
                 connection.Send(default(OK), readyHeader.Seq);
                 bool flag = playerContext.EntityId == text;
                 World playerWorld = WorldOf(playerContext);
-                Player player = new(text, connection, playerWorld, playerContext, flag, Clans, GetPlayerContext, SendClanMemberUpdate);
+                Player player = new(text, connection, playerWorld, playerContext, flag,
+                    Clans, GetPlayerContext, SendClanMemberUpdate, _partyRegistry, ResolveOnlinePlayer);
                 _playersByEntityId[text] = player;
                 player.Closed += delegate
                 {
                     if (_playersByEntityId.TryGetValue(text, out Player active) && ReferenceEquals(active, player))
+                    {
                         _playersByEntityId.Remove(text);
+                        PartyRegistry.OperationResult cleanup = _partyRegistry.RemoveDisconnected(text);
+                        if (!_shuttingDown) PublishPartyUpdates(cleanup.AffectedEntityIds);
+                    }
                 };
                 if (flag)
                 {
