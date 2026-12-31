@@ -1161,8 +1161,55 @@ public partial class Player
         OnContextChanged();
     }
 
+    private const int InvitePartyInteractionId = 517;
+    private const int PlayerInteractionReachTiles = 8;
+
+    /// <summary>
+    /// The client registers interaction 517 as "invite to party". It is only
+    /// offered for a live CharacterBehavior target, and the client checks
+    /// PartySystem.CanInvite before sending InviteIntoParty.
+    /// </summary>
+    private Touched BuildPlayerTouchResponse(Messages.Touch touch)
+    {
+        if (string.IsNullOrWhiteSpace(touch.EntityId) ||
+            string.Equals(touch.EntityId, EntityId, StringComparison.Ordinal))
+            return null;
+
+        Player target = _resolveOnlinePlayer?.Invoke(touch.EntityId);
+        if (target == null || !ReferenceEquals(target._world, _world)) return null;
+
+        Movement[] movements = target._context?.AppearPlayer.Move.Movements;
+        if (movements == null || movements.Length == 0 ||
+            movements[0].Path == null || movements[0].Path.Length == 0)
+            return null;
+
+        WorldPosition position = movements[0].Path[0].Position;
+        var targetTile = new Point2(
+            (int)Math.Floor(position.x / 200f),
+            (int)Math.Floor(position.y / 200f));
+        if (!IsWithinTiles(targetTile, PlayerInteractionReachTiles)) return null;
+
+        return new Touched
+        {
+            EntityId = target.EntityId,
+            EntityName = "PC",
+            Interactions = new[] { InvitePartyInteractionId }
+        };
+    }
+
     private void HandleTouchMsg(Messages.Touch touch, uint seq)
     {
+        // Player entities are not artifacts or natural objects. Handle them
+        // before the EntityType==0 early return so the client receives its
+        // registered player interaction instead of an empty/no response.
+        Touched playerResponse = BuildPlayerTouchResponse(touch);
+        if (playerResponse != null)
+        {
+            Send(playerResponse, seq);
+            OnContextChanged();
+            return;
+        }
+
         if (touch.EntityType == 0)
         {
             return;
