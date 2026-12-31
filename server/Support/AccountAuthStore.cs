@@ -124,14 +124,22 @@ VALUES ($account_id, $email, $salt, $hash, $owner_key, $created_utc);";
         }
     }
 
-    /// <summary>Login accepts either the account ID or its registered email address.</summary>
+    /// <summary>Login using an account ID and password; email is not required.</summary>
+    public AccountAuthSession Login(string accountId, string password)
+        => LoginCore(accountId, null, password);
+
+    /// <summary>Backward-compatible login using account ID, email, and password.</summary>
     public AccountAuthSession Login(string accountId, string email, string password)
+        => LoginCore(accountId, email, password);
+
+    private AccountAuthSession LoginCore(string accountId, string? email, string password)
     {
         accountId = (accountId ?? string.Empty).Trim();
-        email = (email ?? string.Empty).Trim();
-        if (accountId.Length is < 3 or > 24 || email.Length is < 6 or > 254 ||
+        email = email?.Trim();
+        if (accountId.Length is < 3 or > 24 ||
+            (email != null && email.Length is < 6 or > 254) ||
             string.IsNullOrEmpty(password) || password.Length > 128)
-            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID, email, or password.");
+            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID or password.");
 
         using var connection = Open();
         string storedAccountId = null;
@@ -145,10 +153,10 @@ VALUES ($account_id, $email, $salt, $hash, $owner_key, $created_utc);";
 SELECT account_id, email, password_salt, password_hash
 FROM accounts
 WHERE account_id = $account_id COLLATE NOCASE
-  AND email = $email COLLATE NOCASE
+  AND ($email IS NULL OR email = $email COLLATE NOCASE)
 LIMIT 1;";
             query.Parameters.AddWithValue("$account_id", accountId);
-            query.Parameters.AddWithValue("$email", email);
+            query.Parameters.AddWithValue("$email", (object?)email ?? DBNull.Value);
             using var reader = query.ExecuteReader();
             if (reader.Read())
             {
@@ -163,7 +171,7 @@ LIMIT 1;";
         {
             byte[] dummy = HashPassword(password, DummySalt);
             CryptographicOperations.ZeroMemory(dummy);
-            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID/email or password.");
+            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID or password.");
         }
 
         byte[] actualHash = HashPassword(password, salt);
@@ -173,7 +181,7 @@ LIMIT 1;";
         CryptographicOperations.ZeroMemory(expectedHash);
 
         if (!valid)
-            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID/email or password.");
+            throw new AccountAuthException(HttpStatusCode.Unauthorized, "Incorrect account ID or password.");
 
         using var transaction = connection.BeginTransaction();
         AccountAuthSession session = CreateSession(connection, transaction, storedAccountId, storedEmail);
