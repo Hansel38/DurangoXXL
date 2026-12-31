@@ -17,12 +17,7 @@ public partial class Player
 {
     private void RegisterSocialHandlers()
     {
-        // GetParty (20001) — client ยิงแบบ **ไม่ผูกรอ** อะไรกลับ (nexonSRC/Durango.Logic/PartySystem.cs:203
-        // `Connections.Frontend.Send(default(GetParty))` ไม่มี .On) — สถานะปาร์ตี้เดินทางมาทาง
-        // push อื่น ⇒ ลงทะเบียนเปล่าไว้กัน log "ไม่มี handler"
-        _connection.Recv(delegate(GetParty msg, PacketHeader header)
-        {
-        });
+        // GetParty is registered in Player.Party.cs so it can return the cluster registry snapshot.
 
         // GetSocial (2402) — รายชื่อเพื่อน/คำขอเป็นเพื่อน/บล็อก — client รอ .On<Social>
         // (nexonSRC/SocialSystem.cs:908) ⇒ ตอบ Social ว่างทุกชุด (ยังไม่มีระบบเพื่อน)
