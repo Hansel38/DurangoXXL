@@ -195,13 +195,16 @@ internal static class LauncherChecks
                     await stream.WriteAsync(responseBody);
                 });
 
-                try { await sendRequest($"http://127.0.0.1:{port}"); }
+                try
+                {
+                    await sendRequest($"http://127.0.0.1:{port}");
+                    await response.WaitAsync(TimeSpan.FromSeconds(10));
+                    return capturedBody;
+                }
                 finally
                 {
-                    await response;
                     listener.Stop();
                 }
-                return capturedBody;
             }
 
             using (var loginProbe = new LauncherService(Path.Combine(root, "login-request-probe"), _ => { }))
