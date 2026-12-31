@@ -573,14 +573,18 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             // Keep the window open so the user can inspect the server and retry.
-            // Avoid MessageBox.Show(owner) while the original close is unwinding.
+            // Defer UI updates until the cancelled Closing event has fully returned.
             closing = false;
-            if (IsLoaded)
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
+                if (!IsLoaded || allowClose) return;
+                Progress.Visibility = Visibility.Collapsed;
+                CancelButton.Visibility = Visibility.Collapsed;
+                UpdateControls();
                 OperationText.Text = "Could not stop cleanly: " + error.Message;
                 ReadyDescription.Text = "The server may still be running. Check Activity, then close again.";
                 if (!preview) timer.Start();
-            }
+            }));
         }
     }
 }
