@@ -228,7 +228,7 @@ public sealed class LauncherService : IDisposable
     private static void EnsureAuthSuccess(System.Net.HttpStatusCode status, string body)
     {
         if ((int)status >= 200 && (int)status < 300) return;
-        string message = null;
+        string? message = null;
         try
         {
             using var json = JsonDocument.Parse(body);
