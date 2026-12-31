@@ -97,12 +97,13 @@ Expect(expiringParty.Success &&
        partyRegistry.Invite("party-expiry-leader", "party-expiry-target", true).Success,
     "invitation expiry test creates a pending invitation");
 partyClock += PartyRegistry.InvitationLifetimeSeconds + 1.0;
+var expirySweep = partyRegistry.ExpireInvitations();
 var expiredQuery = partyRegistry.GetFor("party-expiry-target");
 Expect(expiredQuery.Party == null &&
-       expiredQuery.AffectedEntityIds.Contains("party-expiry-target") &&
-       expiredQuery.AffectedEntityIds.Contains("party-expiry-leader") &&
+       expirySweep.AffectedEntityIds.Contains("party-expiry-target") &&
+       expirySweep.AffectedEntityIds.Contains("party-expiry-leader") &&
        partyRegistry.GetFor("party-expiry-leader").Party.Members.Count == 0,
-    "expired invitation is removed and all party views are marked for resynchronization");
+    "periodic expiry sweep removes old invitations and marks all party views for resynchronization");
 Expect(partyRegistry.RemoveDisconnected("party-expiry-leader").Success &&
        partyRegistry.GetFor("party-expiry-leader").Party == null,
     "disconnect cleanup removes the remaining solo party");
