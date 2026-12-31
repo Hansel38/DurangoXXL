@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/server-account-auth
+      - feature/character-owner-migration
   pull_request:
     branches:
       - main
