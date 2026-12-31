@@ -43,6 +43,7 @@ public sealed class LauncherService : IDisposable
     {
         get
         {
+            if (string.IsNullOrWhiteSpace(Game)) return false;
             string identity = ClientIdentity;
             foreach (var process in Process.GetProcessesByName("DurangoV2"))
                 using (process)
@@ -95,9 +96,10 @@ public sealed class LauncherService : IDisposable
         string fullPath = Path.GetFullPath(Environment.ExpandEnvironmentVariables(directory.Trim().Trim('"')));
         string resolvedPath = ResolveDirectoryPath(fullPath);
 
-        if (IsSameOrInside(fullPath, Root) && string.Equals(fullPath, Root, StringComparison.OrdinalIgnoreCase) ||
-            IsSameOrInside(fullPath, Server) || IsSameOrInside(Server, fullPath) ||
-            IsSameOrInside(fullPath, State) || IsSameOrInside(State, fullPath) ||
+        if (string.Equals(resolvedPath, Path.GetFullPath(Root), StringComparison.OrdinalIgnoreCase) ||
+            IsSameOrInside(resolvedPath, Root) ||
+            IsSameOrInside(resolvedPath, Server) || IsSameOrInside(ResolveDirectoryPath(Server), resolvedPath) ||
+            IsSameOrInside(resolvedPath, State) || IsSameOrInside(ResolveDirectoryPath(State), resolvedPath) ||
             IsSameOrInside(Root, resolvedPath))
             throw new InvalidOperationException("The client folder cannot be the project root, server folder, launcher state folder, or a parent of the project.");
 
