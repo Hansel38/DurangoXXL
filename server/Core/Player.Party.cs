@@ -193,8 +193,8 @@ public partial class Player
                 // World positions use 200 world units per terrain tile (same conversion as
                 // GameServer's entry-position construction).
                 tile = new Point2(
-                    Mathf.FloorToInt(position.x / 200f),
-                    Mathf.FloorToInt(position.y / 200f));
+                    (int)Math.Floor(position.x / 200f),
+                    (int)Math.Floor(position.y / 200f));
                 break;
             }
         }
