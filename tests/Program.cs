@@ -880,15 +880,35 @@ try
     bool senderReceivedChat = false;
     bool peerReceivedChat = false;
     bool peerReceivedHistory = false;
+    SayInExclusiveChannel senderPartyEcho = default;
+    SayInExclusiveChannel peerPartyEcho = default;
+    bool senderReceivedPartyChat = false;
+    bool peerReceivedPartyChat = false;
     receiving.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
     {
-        senderEcho = msg;
-        senderReceivedChat = true;
+        if (msg.ChannelType == Shared.Chat.ChannelType.Party)
+        {
+            senderPartyEcho = msg;
+            senderReceivedPartyChat = true;
+        }
+        else
+        {
+            senderEcho = msg;
+            senderReceivedChat = true;
+        }
     });
     chatPeerClient.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
     {
-        peerEcho = msg;
-        peerReceivedChat = true;
+        if (msg.ChannelType == Shared.Chat.ChannelType.Party)
+        {
+            peerPartyEcho = msg;
+            peerReceivedPartyChat = true;
+        }
+        else
+        {
+            peerEcho = msg;
+            peerReceivedChat = true;
+        }
     });
     chatPeerClient.Recv(delegate(ChatLogs msg, PacketHeader header)
     {
@@ -934,6 +954,66 @@ try
     Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
            peerHistory.Logs[0].EntityId == chatContextA.EntityId,
         "Radiotower chat history returns the bounded latest messages for the authorized region");
+    // Party chat is cluster-scoped: accepted members can communicate across islands,
+    // but a pending invitee must not read or publish the party channel.
+    chatContextB.RegionId = "chat-regression-other-island";
+    var chatInvite = chatPartyRegistry.Invite(chatContextA.EntityId, chatContextB.EntityId, inviteeIsOnline: true);
+    Expect(chatInvite.Success,
+        "party chat fixture creates a pending cross-island invitation");
+    string pendingPartyChatError = chatService.Publish(chatContextB,
+        new SayInExclusiveChannel
+        {
+            ChannelType = Shared.Chat.ChannelType.Party,
+            Message = new Message_ { Body = new RadioTalk { Text = "must not be delivered" } }
+        }, chatPartyRegistry, null, pc => pc.RegionId);
+    Expect(!string.IsNullOrWhiteSpace(pendingPartyChatError),
+        "pending party invitees cannot publish to party chat before accepting");
+    Expect(chatPartyRegistry.AcceptInvitation(chatContextB.EntityId).Success,
+        "party chat invitee can accept the cross-island invitation");
+
+    chatPeerClient.Send(new SayInExclusiveChannel
+    {
+        ChannelType = Shared.Chat.ChannelType.Party,
+        Message = new Message_
+        {
+            Body = new RadioTalk { Text = "hello across islands" }
+        }
+    });
+    var partyChatDeadline = DateTime.UtcNow.AddSeconds(3);
+    while ((!senderReceivedPartyChat || !peerReceivedPartyChat) && DateTime.UtcNow < partyChatDeadline)
+    {
+        sending.Process();
+        receiving.Process();
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(senderReceivedPartyChat && peerReceivedPartyChat &&
+           senderPartyEcho.Message.EntityId == chatContextB.EntityId &&
+           peerPartyEcho.Message.EntityId == chatContextB.EntityId &&
+           senderPartyEcho.Message.Body is RadioTalk senderPartyTalk &&
+           senderPartyTalk.Text == "hello across islands" &&
+           peerPartyEcho.Message.Body is RadioTalk peerPartyTalk &&
+           peerPartyTalk.Text == "hello across islands",
+        "Radiotower party chat reaches accepted members across different islands and echoes to sender");
+
+    peerReceivedHistory = false;
+    chatPeerClient.Send(new GetLatestChatLog
+    {
+        ChannelType = Shared.Chat.ChannelType.Party,
+        Limit = 20
+    });
+    var partyHistoryDeadline = DateTime.UtcNow.AddSeconds(3);
+    while (!peerReceivedHistory && DateTime.UtcNow < partyHistoryDeadline)
+    {
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
+           peerHistory.Logs[0].EntityId == chatContextB.EntityId,
+        "Radiotower party chat history is available to accepted members across islands");
+
     chatService.Remove(sending);
     chatService.Remove(chatPeerServer);
     chatPeerClient.Close();
