@@ -16,12 +16,12 @@ The launcher has a single home screen inspired by the supplied RO3Emu reference:
 
 The launcher manages each selected client's `offserver.txt` internally. It is not presented as a settings screen or file editor. The selected `account=` identity and `gateway=` address are preserved when that client is updated.
 
-Use **Browse** under **Client folder** to select an existing client installation. The selected folder must contain `DurangoV2.exe`, `UnityPlayer.dll`, and `DurangoV2_Data`. The default remains `<root>\\game`.
+Use **Browse** under **Client folder** to select a client installation or an empty destination folder. An existing installation must contain `DurangoV2.exe`, `UnityPlayer.dll`, and `DurangoV2_Data`; an empty folder is populated when **Install game** runs. The default remains `<root>\\game`.
 
 For an existing client folder, pass its parent directory with `--root`. To select a different client installation, use `--client` with the full client folder path:
 
 ```powershell
-ProjectDoorango.exe --root "E:\\Durango\\DurangoXXL" --client "E:\\Durango\\DurangoXXL\\client-alt"
+ProjectDoorango.exe --root "E:\\Durango\\DurangoXXL" --client "E:\\Durango\\DurangoXXL-Client2"
 ```
 
 This lets separate launcher processes use different client folders while sharing the same local server. Each folder gets its own `offserver.txt`, install-version/backup state, and encrypted login-session cache. The original default client continues to use the existing session-cache location. Launching two clients still depends on the Durango executable permitting two concurrent processes; the launcher does not patch or bypass a game-level single-instance restriction.
