@@ -18,6 +18,92 @@ static void Expect(bool condition, string message)
     Console.WriteLine("PASS " + message);
 }
 
+// Cluster-scoped Party v1 state machine. The fake clock makes invitation expiry deterministic.
+double partyClock = 1000.0;
+var partyRegistry = new PartyRegistry(() => partyClock);
+var partyCreated = partyRegistry.Create("party-leader");
+Expect(partyCreated.Success && partyCreated.AffectedEntityIds.Contains("party-leader"),
+    "party leader can create a cluster-scoped party");
+var initialParty = partyRegistry.GetFor("party-leader").Party;
+Expect(initialParty != null && initialParty.LeaderEntityId == "party-leader" &&
+       initialParty.Members.Count == 0,
+    "new party snapshot has the creator as leader and no fabricated members");
+Expect(!partyRegistry.Invite("party-leader", "party-leader", true).Success,
+    "party leader cannot invite themselves");
+var firstInvite = partyRegistry.Invite("party-leader", "party-member-1", true);
+Expect(firstInvite.Success && firstInvite.AffectedEntityIds.Contains("party-member-1"),
+    "leader invitation is delivered to the selected online character");
+var inviteeSnapshot = partyRegistry.GetFor("party-member-1").Party;
+Expect(inviteeSnapshot != null && inviteeSnapshot.Members.Count == 1 &&
+       inviteeSnapshot.Members[0].EntityId == "party-member-1" &&
+       !inviteeSnapshot.Members[0].Accepted,
+    "pending invitee receives a party snapshot marked as not yet accepted");
+Expect(!partyRegistry.AcceptInvitation("party-leader").Success,
+    "only the invited character can accept a pending invitation");
+Expect(partyRegistry.AcceptInvitation("party-member-1").Success &&
+       partyRegistry.GetFor("party-member-1").Party.Members[0].Accepted,
+    "accepted invitation becomes an active party membership");
+Expect(!partyRegistry.Invite("party-leader", "party-offline", false).Success,
+    "party invitations reject offline characters");
+Expect(partyRegistry.Invite("party-leader", "party-member-2", true).Success &&
+       partyRegistry.AcceptInvitation("party-member-2").Success &&
+       partyRegistry.Invite("party-leader", "party-member-3", true).Success &&
+       partyRegistry.AcceptInvitation("party-member-3").Success &&
+       partyRegistry.Invite("party-leader", "party-member-4", true).Success &&
+       partyRegistry.AcceptInvitation("party-member-4").Success,
+    "party supports four accepted members plus its leader");
+Expect(!partyRegistry.Invite("party-leader", "party-member-5", true).Success &&
+       partyRegistry.GetFor("party-leader").Party.Members.Count == 4,
+    "party capacity is five characters including the leader");
+Expect(!partyRegistry.Kick("party-member-1", "party-member-2").Success,
+    "non-leader cannot kick another party member");
+Expect(partyRegistry.TransferLeadership("party-leader", "party-member-1").Success &&
+       partyRegistry.GetFor("party-member-1").Party.LeaderEntityId == "party-member-1" &&
+       partyRegistry.GetFor("party-leader").Party.Members.Any(member =>
+           member.EntityId == "party-leader" && member.Accepted),
+    "leader transfer promotes an accepted member and keeps the former leader in the party");
+Expect(partyRegistry.Leave("party-leader").Success &&
+       partyRegistry.GetFor("party-leader").Party == null,
+    "a member can leave without affecting the remaining party");
+Expect(partyRegistry.Kick("party-member-1", "party-member-2").Success &&
+       partyRegistry.GetFor("party-member-2").Party == null,
+    "leader can remove a member and the removed character receives no party membership");
+Expect(partyRegistry.RemoveDisconnected("party-member-1").Success &&
+       partyRegistry.GetFor("party-member-3").Party.LeaderEntityId == "party-member-3",
+    "disconnecting the leader promotes the oldest accepted online member");
+Expect(partyRegistry.RemoveDisconnected("party-member-3").Success &&
+       partyRegistry.GetFor("party-member-4").Party == null,
+    "disconnecting the final accepted member dissolves the party cleanly");
+
+var rejectParty = partyRegistry.Create("party-reject-leader");
+Expect(rejectParty.Success &&
+       partyRegistry.Invite("party-reject-leader", "party-reject-target", true).Success &&
+       partyRegistry.RejectOrCancelInvitation("party-reject-target", null).Success &&
+       partyRegistry.GetFor("party-reject-target").Party == null,
+    "invited character can reject their own invitation");
+Expect(partyRegistry.Invite("party-reject-leader", "party-reject-target", true).Success &&
+       partyRegistry.RejectOrCancelInvitation("party-reject-leader", "party-reject-target").Success &&
+       partyRegistry.GetFor("party-reject-target").Party == null,
+    "leader can cancel a pending invitation");
+Expect(partyRegistry.Invite("party-reject-leader", "party-reject-target", true).Success &&
+       !partyRegistry.RejectOrCancelInvitation("party-reject-target", "party-reject-leader").Success,
+    "invitee cannot cancel another character's invitation");
+
+var expiringParty = partyRegistry.Create("party-expiry-leader");
+Expect(expiringParty.Success &&
+       partyRegistry.Invite("party-expiry-leader", "party-expiry-target", true).Success,
+    "invitation expiry test creates a pending invitation");
+partyClock += PartyRegistry.InvitationLifetimeSeconds + 1.0;
+var expiredQuery = partyRegistry.GetFor("party-expiry-target");
+Expect(expiredQuery.Party == null &&
+       expiredQuery.AffectedEntityIds.Contains("party-expiry-target") &&
+       expiredQuery.AffectedEntityIds.Contains("party-expiry-leader") &&
+       partyRegistry.GetFor("party-expiry-leader").Party.Members.Count == 0,
+    "expired invitation is removed and all party views are marked for resynchronization");
+Expect(partyRegistry.RemoveDisconnected("party-expiry-leader").Success &&
+       partyRegistry.GetFor("party-expiry-leader").Party == null,
+    "disconnect cleanup removes the remaining solo party");
+
 Durango.Utils.Json.DataDir = Path.GetFullPath(args[0]);
 WorkbenchTags.AssetsDir = Path.Combine(Durango.Utils.Json.DataDir, "assets");
 MoCatalog.Load(Durango.Utils.Json.DataDir);
