@@ -69,7 +69,7 @@ internal static class Program
             e.Handled = true;
         };
         MainWindow window;
-        try { window = new MainWindow(root, preview, clientDirectory, instanceDirectory); }
+        try { window = new MainWindow(root, preview, clientDirectory, instanceDirectory, executablePath); }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             MessageBox.Show(error.Message, "ProjectDoorango client folder", MessageBoxButton.OK, MessageBoxImage.Error);
