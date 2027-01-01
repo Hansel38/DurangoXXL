@@ -103,13 +103,24 @@ internal static class Program
         }
     }
 
-    private static AssemblyDefinition ReadAssembly(string path) =>
-        AssemblyDefinition.ReadAssembly(path, new ReaderParameters
+    private static AssemblyDefinition ReadAssembly(string path)
+    {
+        // Unity's Assembly-CSharp references modules next to the DLL (for example
+        // UnityEngine.CoreModule.dll). Resolve from that Managed folder instead of
+        // relying on the CI runner's global assembly search paths.
+        var resolver = new DefaultAssemblyResolver();
+        string directory = Path.GetDirectoryName(Path.GetFullPath(path))
+            ?? throw new InvalidOperationException("Could not locate the client Managed directory.");
+        resolver.AddSearchDirectory(directory);
+
+        return AssemblyDefinition.ReadAssembly(path, new ReaderParameters
         {
+            AssemblyResolver = resolver,
             InMemory = true,
             ReadSymbols = false,
             ReadingMode = ReadingMode.Immediate
         });
+    }
 
     private static Contract VerifyContract(ModuleDefinition module)
     {

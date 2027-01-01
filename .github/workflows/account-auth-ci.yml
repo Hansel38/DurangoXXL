@@ -43,8 +43,11 @@ jobs:
       - name: Patch and verify an isolated copy of the client assembly
         shell: pwsh
         run: |
-          $assemblyCopy = Join-Path $env:RUNNER_TEMP "Assembly-CSharp.friend-party-test.dll"
-          Copy-Item .\client\DurangoV2_Data\Managed\Assembly-CSharp.dll $assemblyCopy -Force
+          $managedSource = (Resolve-Path .\client\DurangoV2_Data\Managed).Path
+          $testManaged = Join-Path $env:RUNNER_TEMP "friend-party-managed"
+          New-Item -ItemType Directory -Path $testManaged -Force | Out-Null
+          Copy-Item (Join-Path $managedSource "*") $testManaged -Recurse -Force
+          $assemblyCopy = Join-Path $testManaged "Assembly-CSharp.dll"
           dotnet run --project .\tools\ClientFriendPartyInvitePatch\ClientFriendPartyInvitePatch.csproj -c Release --no-build -- patch $assemblyCopy
           if ($LASTEXITCODE -ne 0) { throw "Client assembly patch test failed" }
           dotnet run --project .\tools\ClientFriendPartyInvitePatch\ClientFriendPartyInvitePatch.csproj -c Release --no-build -- verify $assemblyCopy
