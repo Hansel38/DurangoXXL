@@ -618,7 +618,23 @@ internal static class LauncherChecks
             File.WriteAllLines(reportPath, messages);
             return 1;
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            // Recursive deletion of a Windows junction may follow or reject the
+            // reparse point. Remove only the link entries first; their targets
+            // remain ordinary test directories and are deleted with the root.
+            foreach (string junction in new[]
+                     {
+                         Path.Combine(root, "junction-alias"),
+                         Path.Combine(root, "junction-parent-alias")
+                     })
+            {
+                if (Directory.Exists(junction))
+                    Directory.Delete(junction, recursive: false);
+            }
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     sealed class InlineProgress : IProgress<TransferProgress>
