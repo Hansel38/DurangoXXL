@@ -21,16 +21,17 @@ internal static class SelfTest
 
     public static int Run(int gatewayPort, int gamePort)
     {
-        // 0) Pastikan title-screen knock mengumumkan mode cluster yang sama dengan /entry.
-        string knockBody = HttpGet($"http://127.0.0.1:{gatewayPort}/knock?version=5.2.1&platform=windows");
-        var knockJson = Newtonsoft.Json.Linq.JObject.Parse(knockBody);
-        string knockClusterMode = (string)knockJson["cluster_mode"];
-        if (!string.Equals(knockClusterMode, Host.ClusterMode.ToString(), StringComparison.Ordinal))
+        // Title-screen CoPollServerStatus expects HTTP 200 with { "ok": true, "online": <integer> }.
+        string statusBody = HttpGet($"http://127.0.0.1:{gatewayPort}/status");
+        var statusJson = Newtonsoft.Json.Linq.JObject.Parse(statusBody);
+        bool statusOk = (bool?)statusJson["ok"] == true;
+        int onlineCount = (int?)statusJson["online"] ?? -1;
+        if (!statusOk || onlineCount < 0)
         {
-            Console.WriteLine($"[selftest] ❌ /knock cluster_mode='{knockClusterMode ?? "(missing)"}', expected '{Host.ClusterMode}'");
+            Console.WriteLine($"[selftest] ❌ /status returned ok={statusOk}, online={onlineCount}");
             return 1;
         }
-        Console.WriteLine($"[selftest] /knock cluster_mode={knockClusterMode} ✓");
+        Console.WriteLine($"[selftest] /status ok=true online={onlineCount} ✓");
 
         // 1) ขอ session ผ่าน /sessions (เหมือน client ตอนบูต)
         //
