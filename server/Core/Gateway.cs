@@ -225,6 +225,19 @@ public class Gateway
             return new WebServer.JsonResponse(jObject.ToString());
         };
 
+        // The Windows title screen polls GET /status every 10 seconds.
+        // Its status indicator is online only when the response contains "ok": true;
+        // "online" is the current player count shown by OffServerLink.
+        _webServer.GetRoute["/status"] = (HttpListenerRequest request, Dictionary<string, string> _) =>
+        {
+            int online = Math.Max(0, _host.PlayersOnline());
+            return new WebServer.JsonResponse(new JObject
+            {
+                ["ok"] = true,
+                ["online"] = online
+            }.ToString());
+        };
+
         _webServer.GetRoute["/notice"] = (HttpListenerRequest request, Dictionary<string, string> _) =>
             new WebServer.JsonResponse("{}");
 
