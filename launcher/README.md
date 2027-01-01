@@ -38,7 +38,7 @@ The launcher stores the session token and game access key in Windows DPAPI-prote
 
 ## Limitations
 
-The launcher does not bundle, download, install, build, start, or stop server binaries or source code. Server deployment and lifecycle are managed separately from the client launcher.
+The launcher does not bundle or install a server package, and has no server build, start, or stop controls. Client downloads use the repository archive but verify and extract only the client subtree. Server deployment and lifecycle are managed separately from the client launcher.
 
 Client installs use full commit archives, not incremental patches. The UI shows installed size; GitHub may not advertise the compressed download size, in which case the transfer shows bytes received and speed. The launcher has no launcher self-updater. Manually customized client files remain in the backup; only the connection/account configuration is carried into a replacement installation.
 
