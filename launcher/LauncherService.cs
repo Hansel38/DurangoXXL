@@ -273,7 +273,11 @@ public sealed class LauncherService : IDisposable
             leasedClientIdentity = identity;
         }
 
-        Game = fullPath;
+        // Work against the resolved physical directory, not a junction/symlink
+        // alias such as the repository's game/ -> client/ link. Replacing the
+        // alias during an update would detach it and leave the actual client
+        // directory untouched.
+        Game = Path.GetFullPath(resolvedPath);
         previousLease?.Dispose();
 
         if (persistSelection)
