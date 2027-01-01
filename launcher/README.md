@@ -31,7 +31,7 @@ This lets separate launcher copies or shortcut-launched instances use different 
 
 No separate .NET installation is required for players. Git checkouts use a local source build and require the .NET 9 SDK. The EXE may be stored separately from the client, including in a protected application folder, because mutable launcher state lives in Local AppData. The selected client folder and its parent directory must be writable so the launcher can update `offserver.txt`, create same-volume staging/backup folders, and safely replace game files. Do not place the launcher EXE inside the selected client folder: a client update replaces that folder as a unit. Client backups consume disk space and are retained for manual recovery.
 
-Local preferences, logs, downloads and backups live in `.launcher/`, which is excluded from Git.
+Launcher settings, logs, downloaded archives, and encrypted login sessions live under the launcher's private Local AppData directory. Temporary staging and new client backups live in the hidden `.ProjectDoorangoLauncher/` folder beside the selected client, never inside the game directory. Backups created by older launcher versions remain in their original `.launcher/client-instances/` location and are not deleted or moved automatically.
 
 ## Account identity scope
 
