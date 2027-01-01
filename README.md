@@ -25,14 +25,14 @@ Eight mammoth-family types still need adult/baby run mapping resolved; one decor
 3. Run the launcher and click **Install game**. Allow space for the download, extracted files, and future backups. The client alone is approximately 1 GiB installed.
 4. Wait for download and file verification to finish. The button changes to **Play Durango**. Installation does not launch the game or start a server.
 
-You only need the launcher EXE. The server ZIP in the release assets is downloaded automatically when needed; do not extract it manually.
+You only need the launcher EXE to install and start a client. The server is deployed and started separately; the launcher does not download, build, start, or stop server processes.
 
 ## Play in your own local world
 
-1. Register or log in from the launcher header.
-2. Keep the server address at `http://127.0.0.1:8190` and press **Play**.
-3. If the local server is stopped, Play installs the server files if needed, starts the server, and launches Durango.
-4. Create your character in the game. Keep the launcher open while playing; closing it saves and stops any server it started.
+1. Start the DurangoServer separately using the server deployment instructions.
+2. Confirm the gateway is responding at `http://127.0.0.1:8190`.
+3. Register or log in from the launcher, then press **Play**. The launcher verifies the server and starts only the selected game client.
+4. The launcher closes after the game process starts; the game continues running independently of the launcher window.
 
 ## Join another server
 
@@ -67,10 +67,11 @@ The launcher currently has no Playit configuration page. See [Playit's support d
 ## Updates, saves, and troubleshooting
 
 - **Launcher update:** close the launcher, download the latest EXE, and replace it in the same folder. Launcher self-update is not yet implemented.
-- **Game update:** open **Downloads**, choose **Check for updates**, then **Install / repair**. Existing client files are backed up; connection/account settings are preserved. Downloads currently use full archives.
+- **Game install:** the current client-only launcher installs a client into the selected client folder when files are missing. It does not expose a separate background server updater.
 - **Saved progress:** saves belong to the server you play on. Keep local `AppData*` folders when moving or reinstalling a local server. Saves are excluded from GitHub.
-- **Account:** Register creates a server account with an Account ID, email address, and password. Login requires only the Account ID and password; email is not requested again. The launcher stores a revocable session in a Windows DPAPI-protected file at `%LOCALAPPDATA%\\ProjectDoorango\\auth-session.v1.dat`. Logout revokes that session and clears its active game access key without deleting characters or server saves. See [launcher account documentation](launcher/README.md#account-identity-scope) and [server authentication details](docs/server/AccountAuthentication.md).
-- **Cannot connect:** verify the gateway address and port, confirm the server is online, and inspect `.launcher/launcher.log` for launcher diagnostics. The game log remains in the client folder.
+- **Launcher isolation:** each physical launcher EXE has its own state under `%LOCALAPPDATA%\\ProjectDoorango\\launcher-instances\\<launcher-id>\\`. Each selected client has separate settings, cache, backups, logs, and encrypted login session. A per-client lock prevents two launcher processes from modifying the same game folder at once. Use a different client folder for every simultaneously open launcher.
+- **Account:** Register creates a server account with an Account ID, email address, and password. Login requires only the Account ID and password; email is not requested again. The launcher stores revocable sessions in Windows DPAPI-protected files inside each launcher's per-client state. Logout revokes that session and clears its active game access key without deleting characters or server saves. See [launcher account documentation](launcher/README.md#account-identity-scope) and [server authentication details](docs/server/AccountAuthentication.md).
+- **Cannot connect:** verify the gateway address and port, confirm the server is online, and inspect `launcher.log` in the selected client's per-launcher state directory under Local AppData. The game log remains in the client folder.
 - Existing server folders are preserved. The bundled runtime remains version 0.1.0; future server-code updates require a new runtime release.
 
 See [launcher/README.md](launcher/README.md) for launcher build instructions and verification details.
