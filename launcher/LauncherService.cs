@@ -174,12 +174,14 @@ public sealed class LauncherService : IDisposable
         return false;
     }
 
-    private static FileStream AcquireClientLease(string identity)
+    private static FileStream AcquireClientLease(string identity, string clientDirectory)
     {
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(local))
-            throw new InvalidOperationException("Windows Local AppData is unavailable; client folder isolation cannot be enforced.");
-        string directory = Path.Combine(local, "ProjectDoorango", "client-locks");
+        string parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(clientDirectory)))
+            ?? throw new InvalidOperationException("The selected client folder must be below a writable parent directory.");
+        // Store the lock beside the physical client so it is shared by all
+        // Windows user profiles and all launcher copies on this machine.
+        // It is deliberately outside the directory being replaced by updates.
+        string directory = Path.Combine(parent, ".ProjectDoorangoLauncher", "locks");
         Directory.CreateDirectory(directory);
         string path = Path.Combine(directory, identity + ".lock");
         try
@@ -286,7 +288,7 @@ public sealed class LauncherService : IDisposable
 
         FileStream? nextLease = null;
         if (!string.Equals(identity, leasedClientIdentity, StringComparison.Ordinal))
-            nextLease = AcquireClientLease(identity);
+            nextLease = AcquireClientLease(identity, fullPath);
 
         try
         {
