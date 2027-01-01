@@ -265,10 +265,20 @@ public sealed class LauncherService : IDisposable
         bool hasExecutable = File.Exists(Path.Combine(fullPath, "DurangoV2.exe"));
         bool hasUnityPlayer = File.Exists(Path.Combine(fullPath, "UnityPlayer.dll"));
         bool hasData = Directory.Exists(Path.Combine(fullPath, "DurangoV2_Data"));
-        bool hasAnyContent = Directory.Exists(fullPath) && Directory.EnumerateFileSystemEntries(fullPath).Any();
-        if (hasAnyContent && !(hasExecutable && hasUnityPlayer && hasData))
+        string[] existingEntries = Directory.Exists(fullPath)
+            ? Directory.EnumerateFileSystemEntries(fullPath).ToArray()
+            : [];
+        bool hasAnyContent = existingEntries.Length > 0;
+        bool hasOnlyLauncherConfig = existingEntries.Length == 1 &&
+            string.Equals(Path.GetFileName(existingEntries[0]), "offserver.txt", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(existingEntries[0]);
+
+        // Saving a gateway or account identity before the first install creates
+        // offserver.txt in the empty destination. Treat that exact state as an
+        // uninstalled client; do not require the user to delete their settings.
+        if (hasAnyContent && !(hasExecutable && hasUnityPlayer && hasData) && !hasOnlyLauncherConfig)
             throw new InvalidOperationException(
-                "The selected folder is not a complete Durango client. Select a folder containing DurangoV2.exe, UnityPlayer.dll, and DurangoV2_Data, or an empty folder.");
+                "The selected folder is not a complete Durango client. Select a folder containing DurangoV2.exe, UnityPlayer.dll, and DurangoV2_Data, or an empty folder (optionally containing only offserver.txt).");
 
         string identity = GetClientIdentity(fullPath);
         if (IsGameRunningForClient(fullPath))
