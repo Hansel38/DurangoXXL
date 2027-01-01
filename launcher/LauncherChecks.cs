@@ -126,15 +126,21 @@ internal static class LauncherChecks
 
             string externalClientDirectory = Path.Combine(
                 Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external-client");
+            string? externalClientDiskState = null;
             try
             {
-                using var externalClient = new LauncherService(root, _ => { }, externalClientDirectory,
-                    Path.Combine(root, "portable-instance-external"));
-                Check(Path.GetFullPath(externalClient.Game) == Path.GetFullPath(externalClientDirectory),
-                    "launcher can target a client folder outside its own and project directories");
+                using (var externalClient = new LauncherService(root, _ => { }, externalClientDirectory,
+                           Path.Combine(root, "portable-instance-external")))
+                {
+                    externalClientDiskState = externalClient.ClientDiskState;
+                    Check(Path.GetFullPath(externalClient.Game) == Path.GetFullPath(externalClientDirectory),
+                        "launcher can target a client folder outside its own and project directories");
+                }
             }
             finally
             {
+                if (externalClientDiskState != null && Directory.Exists(externalClientDiskState))
+                    Directory.Delete(externalClientDiskState, true);
                 if (Directory.Exists(externalClientDirectory))
                     Directory.Delete(externalClientDirectory, true);
             }
@@ -567,7 +573,7 @@ internal static class LauncherChecks
             await ServeFixture(clientBytes, url => service.InstallClientAsync(snapshot with { Url = url }, new(), progress, CancellationToken.None));
             Check(service.GameInstalled && service.InstalledVersion() == revision, "complete repository download, verify, extract and install flow");
             Check(File.ReadAllText(Path.Combine(service.Game, "offserver.txt")).Contains("account=keep-this-key"), "downloaded client config cannot replace the existing account");
-            Check(Directory.GetFiles(Path.Combine(service.ClientState, "backups"), "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder");
+            Check(Directory.GetFiles(service.BackupPath, "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder in the target-volume backup directory");
             Check(!Directory.EnumerateFileSystemEntries(service.StagingPath).Any(), "successful installation cleans staging");
             Check(!Directory.Exists(service.Server), "client installation never installs server source");
             Check(!Directory.Exists(Path.Combine(service.State, "server-runtime-v0.1.0")),
