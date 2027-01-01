@@ -617,8 +617,8 @@ public partial class MainWindow : Window
                 Progress.Visibility = Visibility.Collapsed;
                 CancelButton.Visibility = Visibility.Collapsed;
                 UpdateControls();
-                OperationText.Text = "Could not stop cleanly: " + error.Message;
-                ReadyDescription.Text = "The server may still be running. Check Activity, then close again.";
+                OperationText.Text = "Could not close cleanly: " + error.Message;
+                ReadyDescription.Text = "Check the active operation in Activity, then try closing again.";
                 if (!preview) timer.Start();
             }));
         }
