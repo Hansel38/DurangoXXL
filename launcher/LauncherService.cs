@@ -14,7 +14,7 @@ public record RepositorySnapshot(string Commit, string Url, RepositoryFile[] Fil
     public long ClientSize => Files.Where(f => f.Path.StartsWith("game/", StringComparison.Ordinal)).Sum(f => f.Size);
 }
 public record TransferProgress(string Message, double Percent);
-public record Preferences(string Gateway = "http://127.0.0.1:8190);
+public record Preferences(string Gateway = "http://127.0.0.1:8190");
 public sealed record LauncherAccountIdentity(string AccountId, string Email);
 public sealed record LauncherAuthResult(LauncherAccountSession Session, LauncherAccountIdentity Identity);
 
