@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace ProjectDoorango;
@@ -29,6 +31,15 @@ public sealed class LauncherService : IDisposable
     public string State => Path.Combine(Root, ".launcher");
     public string ClientIdentity => GetClientIdentity(Game);
     public string ClientState => Path.Combine(State, "client-instances", ClientIdentity);
+    // Keep the legacy settings file only for the original default client. Every
+    // additional client folder owns its own settings file and mutable work state.
+    public string SettingsPath => string.Equals(
+        ClientIdentity, GetClientIdentity(Path.Combine(Root, "game")), StringComparison.Ordinal)
+            ? Path.Combine(State, "settings.json")
+            : Path.Combine(ClientState, "settings.json");
+    public string LogPath => Path.Combine(ClientState, "launcher.log");
+    public string DownloadCachePath => Path.Combine(ClientState, "downloads");
+    public string StagingPath => Path.Combine(ClientState, "staging");
     public string AuthSessionPath
     {
         get
@@ -44,27 +55,62 @@ public sealed class LauncherService : IDisposable
     }
     public bool GameInstalled => File.Exists(Path.Combine(Game, "DurangoV2.exe")) &&
         File.Exists(Path.Combine(Game, "UnityPlayer.dll")) && Directory.Exists(Path.Combine(Game, "DurangoV2_Data"));
+
+    const uint ProcessQueryLimitedInformation = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool QueryFullProcessImageName(
+        IntPtr process, int flags, StringBuilder executableName, ref uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CloseHandle(IntPtr handle);
+
+    static string? TryGetProcessImagePath(Process process)
+    {
+        IntPtr handle;
+        try { handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id); }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+        catch (InvalidOperationException) { return null; }
+
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var path = new StringBuilder(32768);
+            uint length = (uint)path.Capacity;
+            return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    internal bool IsGameExecutableForSelectedClient(string? executable)
+    {
+        if (string.IsNullOrWhiteSpace(executable) ||
+            !string.Equals(Path.GetFileName(executable), "DurangoV2.exe", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string? directory = Path.GetDirectoryName(executable);
+        return !string.IsNullOrWhiteSpace(directory) &&
+            string.Equals(GetClientIdentity(directory), ClientIdentity, StringComparison.Ordinal);
+    }
+
     public bool GameRunning
     {
         get
         {
             if (string.IsNullOrWhiteSpace(Game)) return false;
-            string identity = ClientIdentity;
             foreach (var process in Process.GetProcessesByName("DurangoV2"))
                 using (process)
                 {
-                    try
-                    {
-                        string? executable = process.MainModule?.FileName;
-                        string? directory = Path.GetDirectoryName(executable ?? string.Empty);
-                        if (!string.IsNullOrWhiteSpace(directory) &&
-                            string.Equals(Path.GetFileName(executable), "DurangoV2.exe", StringComparison.OrdinalIgnoreCase) &&
-                            string.Equals(GetClientIdentity(directory), identity, StringComparison.Ordinal))
-                            return true;
-                    }
-                    catch (System.ComponentModel.Win32Exception) { return true; }
-                    catch (IOException) { return true; }
-                    catch (UnauthorizedAccessException) { return true; }
+                    // An inaccessible or already-exited process cannot safely be
+                    // attributed to this client. Never treat it as a match for every
+                    // launcher instance.
+                    string? executable = TryGetProcessImagePath(process);
+                    if (IsGameExecutableForSelectedClient(executable)) return true;
                 }
             return false;
         }
@@ -143,7 +189,7 @@ public sealed class LauncherService : IDisposable
     public Preferences LoadPreferences()
     {
         Preferences prefs = new();
-        string path = Path.Combine(State, "settings.json");
+        string path = SettingsPath;
         if (File.Exists(path))
             try { prefs = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path)) ?? prefs; }
             catch (JsonException) { log("Saved launcher settings could not be read. Using defaults."); }
@@ -185,7 +231,7 @@ public sealed class LauncherService : IDisposable
         string config = Path.Combine(Game, "offserver.txt");
         string original = File.Exists(config) ? File.ReadAllText(config) : "# ProjectDoorango connection\nname=ProjectDoorango\n";
         AtomicWrite(config, UpdateGateway(original, gateway));
-        AtomicWrite(Path.Combine(State, "settings.json"), JsonSerializer.Serialize(prefs with { Gateway = gateway }));
+        AtomicWrite(SettingsPath, JsonSerializer.Serialize(prefs with { Gateway = gateway }));
     }
 
     public string ReadAccountKey()
@@ -550,7 +596,7 @@ public sealed class LauncherService : IDisposable
         IProgress<TransferProgress> progress, CancellationToken token)
     {
         if (snapshot.Commit.Length != 40 || !snapshot.Commit.All(Uri.IsHexDigit)) throw new IOException("Invalid commit identifier.");
-        string cache = Path.Combine(State, "downloads");
+        string cache = DownloadCachePath;
         Directory.CreateDirectory(cache);
         string zip = Path.Combine(cache, snapshot.Commit + ".zip");
         if (!File.Exists(zip))
@@ -605,13 +651,13 @@ public sealed class LauncherService : IDisposable
 
     string NewJob()
     {
-        string job = Path.Combine(State, "staging", Guid.NewGuid().ToString("N"));
+        string job = Path.Combine(StagingPath, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(job);
         return job;
     }
     void DeleteJob(string job)
     {
-        string prefix = Path.GetFullPath(Path.Combine(State, "staging")) + Path.DirectorySeparatorChar;
+        string prefix = Path.GetFullPath(StagingPath) + Path.DirectorySeparatorChar;
         if (!Path.GetFullPath(job).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new IOException("Invalid staging path.");
         try { Directory.Delete(job, true); }
         catch (IOException) { log("Temporary download files remain in " + job); }
