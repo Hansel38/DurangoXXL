@@ -84,9 +84,18 @@ public sealed class LauncherAuthSessionStore
         try
         {
             encrypted = ProtectedData.Protect(plaintext, Entropy, DataProtectionScope.CurrentUser);
-            string temporary = path + ".tmp";
-            File.WriteAllBytes(temporary, encrypted);
-            File.Move(temporary, path, overwrite: true);
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temporary, encrypted);
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
         finally
         {
