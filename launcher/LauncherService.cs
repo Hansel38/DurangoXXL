@@ -401,6 +401,9 @@ public sealed class LauncherService : IDisposable
 
     public void SavePreferences(Preferences prefs)
     {
+        if (GameRunning)
+            throw new InvalidOperationException("Close Durango before changing the selected client's connection settings.");
+
         string gateway = ParseGateway(prefs.Gateway).GetLeftPart(UriPartial.Authority);
         Directory.CreateDirectory(Game);
         string config = Path.Combine(Game, "offserver.txt");
