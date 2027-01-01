@@ -280,16 +280,23 @@ public sealed class LauncherService : IDisposable
             AtomicWrite(SelectionPath, JsonSerializer.Serialize(new LauncherInstancePreferences(Game)));
     }
 
-    private string LegacyAuthSessionPath
+    private string? LegacyAuthSessionPath
     {
         get
         {
             string localRoot = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectDoorango");
             string defaultIdentity = GetClientIdentity(Path.Combine(Root, "game"));
-            return string.Equals(ClientIdentity, defaultIdentity, StringComparison.Ordinal)
-                ? Path.Combine(localRoot, "auth-session.v1.dat")
-                : Path.Combine(localRoot, "instances", ClientIdentity, "auth-session.v1.dat");
+            if (!string.Equals(ClientIdentity, defaultIdentity, StringComparison.Ordinal))
+                return Path.Combine(localRoot, "instances", ClientIdentity, "auth-session.v1.dat");
+
+            // The old global default session belonged to the repository's original
+            // game/ folder. Never import it into an unrelated portable install or
+            // into an isolated regression-test directory.
+            bool isProjectCheckout =
+                File.Exists(Path.Combine(Root, "launcher", "ProjectDoorango.Launcher.csproj")) &&
+                File.Exists(Path.Combine(Root, "server", "DurangoServer.csproj"));
+            return isProjectCheckout ? Path.Combine(localRoot, "auth-session.v1.dat") : null;
         }
     }
 
@@ -297,8 +304,8 @@ public sealed class LauncherService : IDisposable
     {
         string marker = target + ".legacy-migrated";
         if (File.Exists(target) || File.Exists(marker)) return;
-        string legacy = LegacyAuthSessionPath;
-        if (!File.Exists(legacy)) return;
+        string? legacy = LegacyAuthSessionPath;
+        if (legacy == null || !File.Exists(legacy)) return;
 
         try
         {
