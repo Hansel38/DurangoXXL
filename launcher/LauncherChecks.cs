@@ -41,8 +41,26 @@ internal static class LauncherChecks
                     "launcher accepts an explicit client folder");
                 Check(service.ClientState != secondaryClient.ClientState,
                     "different client folders receive independent install state and backups");
+                Check(service.SettingsPath != secondaryClient.SettingsPath,
+                    "different client folders receive independent launcher settings");
+                Check(service.LogPath != secondaryClient.LogPath,
+                    "different client folders receive independent logs");
+                Check(service.DownloadCachePath != secondaryClient.DownloadCachePath,
+                    "different client folders receive independent download caches");
+                Check(service.StagingPath != secondaryClient.StagingPath,
+                    "different client folders receive independent staging folders");
                 Check(service.AuthSessionPath != secondaryClient.AuthSessionPath,
                     "different client folders receive independent encrypted login-session stores");
+                Check(service.IsGameExecutableForSelectedClient(Path.Combine(service.Game, "DurangoV2.exe")),
+                    "launcher recognizes a game process from its own client folder");
+                Check(!secondaryClient.IsGameExecutableForSelectedClient(Path.Combine(service.Game, "DurangoV2.exe")),
+                    "launcher does not attribute another client's game process to itself");
+                Check(!secondaryClient.IsGameExecutableForSelectedClient(null),
+                    "an unreadable process path is not attributed to an unrelated client");
+                secondaryClient.SavePreferences(new("https://secondary.example"));
+                Check(secondaryClient.LoadPreferences().Gateway == "https://secondary.example" &&
+                    service.LoadPreferences().Gateway != "https://secondary.example",
+                    "changing one client's gateway does not overwrite another client's settings");
                 await Reject(() =>
                 {
                     secondaryClient.SetClientDirectory(secondaryClient.Server);
@@ -364,14 +382,14 @@ internal static class LauncherChecks
             Check(service.GameInstalled && service.InstalledVersion() == revision, "complete repository download, verify, extract and install flow");
             Check(File.ReadAllText(Path.Combine(service.Game, "offserver.txt")).Contains("account=keep-this-key"), "downloaded client config cannot replace the existing account");
             Check(Directory.GetFiles(Path.Combine(service.ClientState, "backups"), "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder");
-            Check(!Directory.EnumerateFileSystemEntries(Path.Combine(service.State, "staging")).Any(), "successful installation cleans staging");
+            Check(!Directory.EnumerateFileSystemEntries(service.StagingPath).Any(), "successful installation cleans staging");
             Check(!Directory.Exists(service.Server), "client installation never installs server source");
             Check(!Directory.Exists(Path.Combine(service.State, "server-runtime-v0.1.0")),
                 "client installation never downloads a server runtime");
             var corrupt = snapshot with { Files = repoFiles.Select(f => f.Path == "game/DurangoV2.exe" ? f with { Sha = new string('0', 40) } : f).ToArray() };
             await Reject(() => service.InstallClientAsync(corrupt, new(), progress, CancellationToken.None), "wrong Git blob hash blocks client replacement");
             Check(service.InstalledVersion() == revision && service.GameInstalled, "failed update retains installed version and game");
-            Check(!File.Exists(Path.Combine(service.State, "downloads", revision + ".zip")), "failed Git verification removes the cached archive");
+            Check(!File.Exists(Path.Combine(service.DownloadCachePath, revision + ".zip")), "failed Git verification removes the cached archive");
             Check(!await service.IsOnlineAsync("http://127.0.0.1:1"), "offline status returns cleanly");
             string[] forbiddenServerMethods =
             [
@@ -420,7 +438,7 @@ internal static class LauncherChecks
             Log("PASS only the client package is installed; server source is untouched");
             string cache = Path.Combine(projectRoot, ".launcher", "downloads");
             Directory.CreateDirectory(cache);
-            File.Move(Path.Combine(service.State, "downloads", snapshot.Commit + ".zip"), Path.Combine(cache, snapshot.Commit + ".zip"), true);
+            File.Move(Path.Combine(service.DownloadCachePath, snapshot.Commit + ".zip"), Path.Combine(cache, snapshot.Commit + ".zip"), true);
             Log("PASS verified archive retained in launcher cache for future installs");
             return 0;
         }
