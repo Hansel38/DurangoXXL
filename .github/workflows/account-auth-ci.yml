@@ -63,4 +63,16 @@ jobs:
         run: dotnet run --project .\tests\RegressionChecks.csproj -c Release --no-build -- .\server\data
 
       - name: Run launcher regression checks
-        run: dotnet run --project .\launcher\ProjectDoorango.Launcher.csproj -c Release --no-build -- --self-test "$env:RUNNER_TEMP\launcher-checks.json"
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "launcher-checks.txt"
+          dotnet .\launcher\bin\Release\net9.0-windows\ProjectDoorango.dll --self-test $report
+          $testExitCode = $LASTEXITCODE
+          if (Test-Path $report) {
+            Get-Content $report
+          } else {
+            Write-Host "Launcher self-test did not produce its report file."
+          }
+          if ($testExitCode -ne 0) {
+            throw "Launcher regression checks failed with exit code $testExitCode"
+          }
