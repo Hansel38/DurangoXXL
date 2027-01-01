@@ -122,11 +122,17 @@ internal static class LauncherChecks
                       "different launcher copies receive independent client state and login sessions");
             }
 
+            string parallelStateA = Path.Combine(root, "parallel-launcher-a");
+            string parallelStateB = Path.Combine(root, "parallel-launcher-b");
+            string selectedClientA = Path.Combine(root, "parallel-selected-a");
+            string selectedClientB = Path.Combine(root, "parallel-selected-b");
             using (var firstClientCopy = new LauncherService(
-                       root, _ => { }, Path.Combine(root, "parallel-client-a"), Path.Combine(root, "parallel-launcher-a")))
+                       root, _ => { }, Path.Combine(root, "parallel-client-a"), parallelStateA))
             using (var secondClientCopy = new LauncherService(
-                       root, _ => { }, Path.Combine(root, "parallel-client-b"), Path.Combine(root, "parallel-launcher-b")))
+                       root, _ => { }, Path.Combine(root, "parallel-client-b"), parallelStateB))
             {
+                firstClientCopy.SetClientDirectory(selectedClientA);
+                secondClientCopy.SetClientDirectory(selectedClientB);
                 firstClientCopy.SavePreferences(new("https://first.example"));
                 secondClientCopy.SavePreferences(new("https://second.example"));
                 Check(firstClientCopy.LoadPreferences().Gateway == "https://first.example" &&
@@ -137,6 +143,11 @@ internal static class LauncherChecks
                       firstClientCopy.DownloadCachePath != secondClientCopy.DownloadCachePath,
                       "parallel launcher copies do not share sessions, logs, or downloads");
             }
+            using (var reopenedA = new LauncherService(root, _ => { }, null, parallelStateA))
+            using (var reopenedB = new LauncherService(root, _ => { }, null, parallelStateB))
+                Check(Path.GetFullPath(reopenedA.Game) == Path.GetFullPath(selectedClientA) &&
+                      Path.GetFullPath(reopenedB.Game) == Path.GetFullPath(selectedClientB),
+                      "each launcher copy persists its selected client without overwriting another copy");
 
             string junctionTarget = Path.Combine(root, "junction-target");
             string junctionAlias = Path.Combine(root, "junction-alias");
