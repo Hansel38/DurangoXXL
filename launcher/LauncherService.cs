@@ -40,14 +40,27 @@ public sealed class LauncherService : IDisposable
     public string SettingsPath => Path.Combine(ClientState, "settings.json");
     public string LogPath => Path.Combine(ClientState, "launcher.log");
     public string DownloadCachePath => Path.Combine(ClientState, "downloads");
-    public string StagingPath => Path.Combine(ClientState, "staging");
-    public string BackupPath
+
+    // Extraction and directory swaps must happen on the same volume as the game.
+    // Local AppData may be on C: while the selected client is on another drive.
+    // Keep these large mutable folders next to (never inside) the client directory.
+    public string ClientDiskState
     {
         get
         {
-            string current = Path.Combine(ClientState, "backups");
-            string legacy = Path.Combine(LegacyClientState, "backups");
-            return !Directory.Exists(current) && Directory.Exists(legacy) ? legacy : current;
+            string parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Game))
+                ?? throw new InvalidOperationException("Select a client folder, not a drive root.");
+            return Path.Combine(parent, ".ProjectDoorangoLauncher", LauncherIdentity, ClientIdentity);
+        }
+    }
+    public string StagingPath => Path.Combine(ClientDiskState, "staging");
+    public string BackupPath => Path.Combine(ClientDiskState, "backups");
+    public string LauncherIdentity
+    {
+        get
+        {
+            string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(State)).ToUpperInvariant();
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized))).ToLowerInvariant();
         }
     }
     public string AuthSessionPath
