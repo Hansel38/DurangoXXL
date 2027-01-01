@@ -82,6 +82,51 @@ JArray invalidFrequencySearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
 Expect(invalidFrequencySearch.Count == 0,
     "public player search returns an empty result for an invalid frequency filter");
 
+PlayerContext MakeFrequencyFixture(int slot, string entityId, int frequency)
+{
+    return new PlayerContext
+    {
+        PlayerSlot = slot,
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = entityId,
+            PlayerName = entityId
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = entityId,
+            Name = entityId,
+            Freq = frequency
+        }
+    };
+}
+var legacyFrequencyPlayers = new[]
+{
+    MakeFrequencyFixture(1, "frequency-legacy-1", 0),
+    MakeFrequencyFixture(2, "frequency-legacy-2", 0),
+    MakeFrequencyFixture(3, "frequency-preserved", 42),
+    MakeFrequencyFixture(4, "frequency-duplicate", 42)
+};
+IReadOnlyList<PlayerContext> migratedFrequencyPlayers =
+    PlayerFrequencyAllocator.Reconcile(legacyFrequencyPlayers);
+Expect(migratedFrequencyPlayers.Count == 3 &&
+       legacyFrequencyPlayers[0].AppearPlayer.Freq == 1 &&
+       legacyFrequencyPlayers[1].AppearPlayer.Freq == 2 &&
+       legacyFrequencyPlayers[2].AppearPlayer.Freq == 42 &&
+       legacyFrequencyPlayers[3].AppearPlayer.Freq == 3,
+    "legacy zero and duplicate player frequencies are migrated deterministically while unique assignments are preserved");
+Expect(legacyFrequencyPlayers.All(player => player.AppearPlayer.Freq is >= 1 and <= 9999) &&
+       legacyFrequencyPlayers.Select(player => player.AppearPlayer.Freq).Distinct().Count() == legacyFrequencyPlayers.Length,
+    "all migrated player frequencies are four-digit positive numbers and unique across characters");
+Expect(PlayerFrequencyAllocator.Reconcile(legacyFrequencyPlayers).Count == 0,
+    "player frequency migration is stable and does not reassign already valid saved numbers");
+var newFrequencyPlayer = MakeFrequencyFixture(5, "frequency-new-player", 0);
+Expect(PlayerFrequencyAllocator.EnsureUnique(newFrequencyPlayer, legacyFrequencyPlayers) &&
+       newFrequencyPlayer.AppearPlayer.Freq == 4 &&
+       legacyFrequencyPlayers.All(player => player.AppearPlayer.Freq != newFrequencyPlayer.AppearPlayer.Freq),
+    "new characters receive the next unoccupied frequency without colliding with existing players");
+
+
 // Client InteractionGroup registers ID 517 as PartySystem.CanInvite + InviteIntoParty.
 // Verify a nearby live player receives exactly that action, even with EntityType=0.
 Player MakePlayerTouchFixture(string entityId, World world, float x, float y)
