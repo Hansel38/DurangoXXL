@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -119,6 +120,56 @@ internal static class LauncherChecks
                 Check(secondInstance.AuthSessionPath != firstSessionPath &&
                       secondInstance.ClientState != Path.Combine(instanceOne, "clients", secondInstance.ClientIdentity),
                       "different launcher copies receive independent client state and login sessions");
+            }
+
+            using (var firstClientCopy = new LauncherService(
+                       root, _ => { }, Path.Combine(root, "parallel-client-a"), Path.Combine(root, "parallel-launcher-a")))
+            using (var secondClientCopy = new LauncherService(
+                       root, _ => { }, Path.Combine(root, "parallel-client-b"), Path.Combine(root, "parallel-launcher-b")))
+            {
+                firstClientCopy.SavePreferences(new("https://first.example"));
+                secondClientCopy.SavePreferences(new("https://second.example"));
+                Check(firstClientCopy.LoadPreferences().Gateway == "https://first.example" &&
+                      secondClientCopy.LoadPreferences().Gateway == "https://second.example",
+                      "two launcher copies can stay open with different clients and independent preferences");
+                Check(firstClientCopy.AuthSessionPath != secondClientCopy.AuthSessionPath &&
+                      firstClientCopy.LogPath != secondClientCopy.LogPath &&
+                      firstClientCopy.DownloadCachePath != secondClientCopy.DownloadCachePath,
+                      "parallel launcher copies do not share sessions, logs, or downloads");
+            }
+
+            string junctionTarget = Path.Combine(root, "junction-target");
+            string junctionAlias = Path.Combine(root, "junction-alias");
+            Directory.CreateDirectory(junctionTarget);
+            using (var createJunction = Process.Start(new ProcessStartInfo(
+                       "cmd.exe", $"/c mklink /J \"{junctionAlias}\" \"{junctionTarget}\"")
+                   {
+                       UseShellExecute = false,
+                       CreateNoWindow = true,
+                       RedirectStandardOutput = true,
+                       RedirectStandardError = true
+                   }) ?? throw new Exception("Could not start cmd.exe to create a junction."))
+            {
+                string output = createJunction.StandardOutput.ReadToEnd() + createJunction.StandardError.ReadToEnd();
+                createJunction.WaitForExit();
+                if (createJunction.ExitCode != 0)
+                    throw new Exception("Could not create a junction for the client-path regression check: " + output);
+            }
+            using (var linkedClient = new LauncherService(
+                       root, _ => { }, junctionAlias, Path.Combine(root, "junction-launcher")))
+            {
+                Check(string.Equals(Path.GetFullPath(linkedClient.Game), Path.GetFullPath(junctionTarget),
+                          StringComparison.OrdinalIgnoreCase),
+                      "client junctions resolve to the physical folder before file operations");
+                string stagedClient = Path.Combine(root, "junction-staged");
+                Directory.CreateDirectory(stagedClient);
+                File.WriteAllText(Path.Combine(stagedClient, "updated.txt"), "new client");
+                LauncherService.InstallDirectory(stagedClient, linkedClient.Game,
+                    Path.Combine(root, "junction-backups"));
+                Check(Directory.Exists(junctionAlias) &&
+                      File.Exists(Path.Combine(junctionAlias, "updated.txt")) &&
+                      File.Exists(Path.Combine(linkedClient.Game, "updated.txt")),
+                      "client updates replace the physical junction target without detaching the alias");
             }
 
             string rememberedDefault = Path.Combine(root, "remembered-default-client");
