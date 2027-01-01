@@ -125,6 +125,8 @@ public class Host
 
     private readonly string _clusterKey;
 
+    private readonly object _frequencySync = new();
+
     private readonly List<Context> _contexts = new();
 
     private WorldContext _worldCtx;
@@ -230,6 +232,17 @@ public class Host
         {
             _fallbackPlayer = CreatePlayerContext(NextSlot());
             _contexts.Add(new Context(_worldCtx, _fallbackPlayer));
+        }
+
+        // Keep valid assignments, repair zero/out-of-range values, and resolve legacy duplicates.
+        // Frequency is stored in AppearPlayer inside each character save.
+        IReadOnlyList<PlayerContext> reassignedFrequencies =
+            PlayerFrequencyAllocator.Reconcile(_contexts.Select(context => context.Player));
+        foreach (PlayerContext player in reassignedFrequencies)
+        {
+            player.Save();
+            Console.WriteLine($"[radio] assigned unique frequency #{player.AppearPlayer.Freq:D4} kHz to " +
+                              $"{player.PlayerInfo?.PlayerName ?? player.EntityId}");
         }
 
         Console.WriteLine($"[host] cluster '{_clusterKey}': ผู้เล่น {_contexts.Count} สล็อต โหลดจาก {AppData.CombinePath(basePath)}");
@@ -468,13 +481,21 @@ public class Host
     public PlayerContext PersistAsSlot(PlayerContext context)
     {
         if (!string.IsNullOrEmpty(context.Path)) return context; // เป็นสล็อตจริงแล้ว
-        int slot = NextSlot();
-        context.PlayerSlot = slot;
-        context.Initialize(PlayerContext.MakePath(slot, _clusterKey));
-        context.Save();
-        _contexts.Add(new Context(_worldCtx, context));
-        Console.WriteLine($"[host] ผู้เล่น '{context.PlayerInfo.PlayerName}' ({context.EntityId}) → สล็อต {slot}");
-        return context;
+        lock (_frequencySync)
+        {
+            int slot = NextSlot();
+            context.PlayerSlot = slot;
+            context.Initialize(PlayerContext.MakePath(slot, _clusterKey));
+            if (PlayerFrequencyAllocator.EnsureUnique(context, _contexts.Select(existing => existing.Player)))
+            {
+                Console.WriteLine($"[radio] assigned unique frequency #{context.AppearPlayer.Freq:D4} kHz to " +
+                                  $"{context.PlayerInfo?.PlayerName ?? context.EntityId}");
+            }
+            context.Save();
+            _contexts.Add(new Context(_worldCtx, context));
+            Console.WriteLine($"[host] ผู้เล่น '{context.PlayerInfo.PlayerName}' ({context.EntityId}) → สล็อต {slot}");
+            return context;
+        }
     }
 
     private PlayerContext CreatePlayerContext(int slot)

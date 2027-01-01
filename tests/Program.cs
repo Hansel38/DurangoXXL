@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using Durango.Network;
 using Durango.Online;
 using Messages;
+using Newtonsoft.Json.Linq;
 
 const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 static void Set(object target, string field, object value) =>
@@ -17,6 +18,170 @@ static void Expect(bool condition, string message)
     if (!condition) throw new Exception(message);
     Console.WriteLine("PASS " + message);
 }
+
+// Match the exact FoundPlayersJson wire contract decoded from the supported client DLL.
+var playerSearchContexts = new[]
+{
+    new PlayerContext
+    {
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = "search-mayra",
+            PlayerName = "Mayra"
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = "search-mayra",
+            Name = "Mayra",
+            Freq = 77
+        }
+    },
+    new PlayerContext
+    {
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = "search-axel",
+            PlayerName = "Axel"
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = "search-axel",
+            Name = "Axel",
+            Freq = 99
+        }
+    },
+    new PlayerContext
+    {
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = "search-maya",
+            PlayerName = "Maya"
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = "search-maya",
+            Name = "Maya",
+            Freq = 77
+        }
+    }
+};
+JArray filteredPlayerSearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
+    playerSearchContexts, "mayr", "77")["players"]!;
+Expect(filteredPlayerSearch.Count == 1 &&
+       (string)filteredPlayerSearch[0]!["entity_id"] == "search-mayra" &&
+       (string)filteredPlayerSearch[0]!["name"] == "Mayra" &&
+       (int)filteredPlayerSearch[0]!["freq"] == 77,
+    "public player search returns FoundPlayersJson players with case-insensitive name and exact frequency filtering");
+JArray allPlayerSearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
+    playerSearchContexts, "", "")["players"]!;
+Expect(allPlayerSearch.Count == 3 &&
+       (string)allPlayerSearch[0]!["name"] == "Axel",
+    "public player search supports the unfiltered player-list tab and sorts results deterministically");
+JArray invalidFrequencySearch = (JArray)Gateway.BuildPublicPlayerSearchResponse(
+    playerSearchContexts, "", "not-a-frequency")["players"]!;
+Expect(invalidFrequencySearch.Count == 0,
+    "public player search returns an empty result for an invalid frequency filter");
+
+PlayerContext MakeFrequencyFixture(int slot, string entityId, int frequency)
+{
+    return new PlayerContext
+    {
+        PlayerSlot = slot,
+        PlayerInfo = new Durango.Logic.Clusters.PlayerInfo
+        {
+            PlayerEntityId = entityId,
+            PlayerName = entityId
+        },
+        AppearPlayer = new AppearPlayer
+        {
+            EntityId = entityId,
+            Name = entityId,
+            Freq = frequency
+        }
+    };
+}
+var legacyFrequencyPlayers = new[]
+{
+    MakeFrequencyFixture(1, "frequency-legacy-1", 0),
+    MakeFrequencyFixture(2, "frequency-legacy-2", 0),
+    MakeFrequencyFixture(3, "frequency-preserved", 42),
+    MakeFrequencyFixture(4, "frequency-duplicate", 42)
+};
+IReadOnlyList<PlayerContext> migratedFrequencyPlayers =
+    PlayerFrequencyAllocator.Reconcile(legacyFrequencyPlayers);
+Expect(migratedFrequencyPlayers.Count == 3 &&
+       legacyFrequencyPlayers[0].AppearPlayer.Freq == 1 &&
+       legacyFrequencyPlayers[1].AppearPlayer.Freq == 2 &&
+       legacyFrequencyPlayers[2].AppearPlayer.Freq == 42 &&
+       legacyFrequencyPlayers[3].AppearPlayer.Freq == 3,
+    "legacy zero and duplicate player frequencies are migrated deterministically while unique assignments are preserved");
+Expect(legacyFrequencyPlayers.All(player => player.AppearPlayer.Freq is >= 1 and <= 9999) &&
+       legacyFrequencyPlayers.Select(player => player.AppearPlayer.Freq).Distinct().Count() == legacyFrequencyPlayers.Length,
+    "all migrated player frequencies are four-digit positive numbers and unique across characters");
+Expect(PlayerFrequencyAllocator.Reconcile(legacyFrequencyPlayers).Count == 0,
+    "player frequency migration is stable and does not reassign already valid saved numbers");
+var newFrequencyPlayer = MakeFrequencyFixture(5, "frequency-new-player", 0);
+Expect(PlayerFrequencyAllocator.EnsureUnique(newFrequencyPlayer, legacyFrequencyPlayers) &&
+       newFrequencyPlayer.AppearPlayer.Freq == 4 &&
+       legacyFrequencyPlayers.All(player => player.AppearPlayer.Freq != newFrequencyPlayer.AppearPlayer.Freq),
+    "new characters receive the next unoccupied frequency without colliding with existing players");
+
+
+// Client InteractionGroup registers ID 517 as PartySystem.CanInvite + InviteIntoParty.
+// Verify a nearby live player receives exactly that action, even with EntityType=0.
+Player MakePlayerTouchFixture(string entityId, World world, float x, float y)
+{
+    var context = new PlayerContext();
+    var appear = default(AppearPlayer);
+    appear.EntityId = entityId;
+    appear.Move = new Move
+    {
+        EntityId = entityId,
+        Movements = new[]
+        {
+            new Movement
+            {
+                Path = new[]
+                {
+                    new Location { Position = new WorldPosition(x, y) }
+                }
+            }
+        }
+    };
+    context.AppearPlayer = appear;
+    var player = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player));
+    Set(player, "_context", context);
+    Set(player, "_world", world);
+    Set(player, "<EntityId>k__BackingField", entityId);
+    return player;
+}
+var touchWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
+var touchVisitor = MakePlayerTouchFixture("touch-visitor", touchWorld, 1000f, 1000f);
+var touchTarget = MakePlayerTouchFixture("touch-target", touchWorld, 1200f, 1200f);
+Set(touchVisitor, "_resolveOnlinePlayer",
+    new Func<string, Player>(id => id == "touch-target" ? touchTarget : null));
+var buildTouchResponse = typeof(Player).GetMethod("TryBuildPlayerTouchResponse", Private)!;
+object[] touchArgs = { new Messages.Touch { EntityId = "touch-target", EntityType = 0 }, default(Touched) };
+bool hasPlayerInteraction = (bool)buildTouchResponse.Invoke(touchVisitor, touchArgs)!;
+var playerTouchResponse = (Touched)touchArgs[1];
+Expect(hasPlayerInteraction &&
+       playerTouchResponse.EntityId == "touch-target" &&
+       playerTouchResponse.EntityName == "PC" &&
+       playerTouchResponse.Interactions.SequenceEqual(new[] { 517 }),
+    "nearby player touch returns the client-registered party invite interaction even for entity type zero");
+var farTouchTarget = MakePlayerTouchFixture("touch-far", touchWorld, 10000f, 10000f);
+Set(touchVisitor, "_resolveOnlinePlayer",
+    new Func<string, Player>(id => id == "touch-far" ? farTouchTarget : null));
+object[] farTouchArgs = { new Messages.Touch { EntityId = "touch-far", EntityType = 0 }, default(Touched) };
+Expect(!(bool)buildTouchResponse.Invoke(touchVisitor, farTouchArgs)!,
+    "player touch does not expose interactions for a target outside the server-side reach");
+var otherWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
+var remoteTouchTarget = MakePlayerTouchFixture("touch-remote", otherWorld, 1200f, 1200f);
+Set(touchVisitor, "_resolveOnlinePlayer",
+    new Func<string, Player>(id => id == "touch-remote" ? remoteTouchTarget : null));
+object[] remoteTouchArgs = { new Messages.Touch { EntityId = "touch-remote", EntityType = 0 }, default(Touched) };
+Expect(!(bool)buildTouchResponse.Invoke(touchVisitor, remoteTouchArgs)!,
+    "player touch does not expose interactions for a player on another world");
 
 // Cluster-scoped Party v1 state machine. The fake clock makes invitation expiry deterministic.
 double partyClock = 1000.0;
@@ -107,6 +272,22 @@ Expect(expiredQuery.Party == null &&
 Expect(partyRegistry.RemoveDisconnected("party-expiry-leader").Success &&
        partyRegistry.GetFor("party-expiry-leader").Party == null,
     "disconnect cleanup removes the remaining solo party");
+
+// A solo client is allowed to invoke InviteIntoParty. The first valid invite
+// must create its party automatically; failed/offline attempts must not create one.
+var soloInviteRegistry = new PartyRegistry(() => 1500.0);
+Expect(!soloInviteRegistry.Invite("solo-leader", "offline-target", false).Success &&
+       soloInviteRegistry.GetFor("solo-leader").Party == null,
+    "failed solo invite does not create an empty party");
+var soloInviteResult = soloInviteRegistry.Invite("solo-leader", "online-target", true);
+var soloInviteSnapshot = soloInviteRegistry.GetFor("solo-leader").Party;
+Expect(soloInviteResult.Success &&
+       soloInviteSnapshot != null &&
+       soloInviteSnapshot.LeaderEntityId == "solo-leader" &&
+       soloInviteSnapshot.Members.Count == 1 &&
+       soloInviteSnapshot.Members[0].EntityId == "online-target" &&
+       !soloInviteSnapshot.Members[0].Accepted,
+    "first invite from a solo player creates a party and adds the target as a pending invitee");
 
 // Verify the wire payload is built from each active player's actual context.
 var partyStatusRegistry = new PartyRegistry(() => 2000.0);
@@ -744,15 +925,35 @@ try
     bool senderReceivedChat = false;
     bool peerReceivedChat = false;
     bool peerReceivedHistory = false;
+    SayInExclusiveChannel senderPartyEcho = default;
+    SayInExclusiveChannel peerPartyEcho = default;
+    bool senderReceivedPartyChat = false;
+    bool peerReceivedPartyChat = false;
     receiving.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
     {
-        senderEcho = msg;
-        senderReceivedChat = true;
+        if (msg.ChannelType == Shared.Chat.ChannelType.Party)
+        {
+            senderPartyEcho = msg;
+            senderReceivedPartyChat = true;
+        }
+        else
+        {
+            senderEcho = msg;
+            senderReceivedChat = true;
+        }
     });
     chatPeerClient.Recv(delegate(SayInExclusiveChannel msg, PacketHeader header)
     {
-        peerEcho = msg;
-        peerReceivedChat = true;
+        if (msg.ChannelType == Shared.Chat.ChannelType.Party)
+        {
+            peerPartyEcho = msg;
+            peerReceivedPartyChat = true;
+        }
+        else
+        {
+            peerEcho = msg;
+            peerReceivedChat = true;
+        }
     });
     chatPeerClient.Recv(delegate(ChatLogs msg, PacketHeader header)
     {
@@ -798,6 +999,66 @@ try
     Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
            peerHistory.Logs[0].EntityId == chatContextA.EntityId,
         "Radiotower chat history returns the bounded latest messages for the authorized region");
+    // Party chat is cluster-scoped: accepted members can communicate across islands,
+    // but a pending invitee must not read or publish the party channel.
+    chatContextB.RegionId = "chat-regression-other-island";
+    var chatInvite = chatPartyRegistry.Invite(chatContextA.EntityId, chatContextB.EntityId, inviteeIsOnline: true);
+    Expect(chatInvite.Success,
+        "party chat fixture creates a pending cross-island invitation");
+    string pendingPartyChatError = chatService.Publish(chatContextB,
+        new SayInExclusiveChannel
+        {
+            ChannelType = Shared.Chat.ChannelType.Party,
+            Message = new Message_ { Body = new RadioTalk { Text = "must not be delivered" } }
+        }, chatPartyRegistry, null, pc => pc.RegionId);
+    Expect(!string.IsNullOrWhiteSpace(pendingPartyChatError),
+        "pending party invitees cannot publish to party chat before accepting");
+    Expect(chatPartyRegistry.AcceptInvitation(chatContextB.EntityId).Success,
+        "party chat invitee can accept the cross-island invitation");
+
+    chatPeerClient.Send(new SayInExclusiveChannel
+    {
+        ChannelType = Shared.Chat.ChannelType.Party,
+        Message = new Message_
+        {
+            Body = new RadioTalk { Text = "hello across islands" }
+        }
+    });
+    var partyChatDeadline = DateTime.UtcNow.AddSeconds(3);
+    while ((!senderReceivedPartyChat || !peerReceivedPartyChat) && DateTime.UtcNow < partyChatDeadline)
+    {
+        sending.Process();
+        receiving.Process();
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(senderReceivedPartyChat && peerReceivedPartyChat &&
+           senderPartyEcho.Message.EntityId == chatContextB.EntityId &&
+           peerPartyEcho.Message.EntityId == chatContextB.EntityId &&
+           senderPartyEcho.Message.Body is RadioTalk senderPartyTalk &&
+           senderPartyTalk.Text == "hello across islands" &&
+           peerPartyEcho.Message.Body is RadioTalk peerPartyTalk &&
+           peerPartyTalk.Text == "hello across islands",
+        "Radiotower party chat reaches accepted members across different islands and echoes to sender");
+
+    peerReceivedHistory = false;
+    chatPeerClient.Send(new GetLatestChatLog
+    {
+        ChannelType = Shared.Chat.ChannelType.Party,
+        Limit = 20
+    });
+    var partyHistoryDeadline = DateTime.UtcNow.AddSeconds(3);
+    while (!peerReceivedHistory && DateTime.UtcNow < partyHistoryDeadline)
+    {
+        chatPeerServer.Process();
+        chatPeerClient.Process();
+        Thread.Sleep(5);
+    }
+    Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
+           peerHistory.Logs[0].EntityId == chatContextB.EntityId,
+        "Radiotower party chat history is available to accepted members across islands");
+
     chatService.Remove(sending);
     chatService.Remove(chatPeerServer);
     chatPeerClient.Close();

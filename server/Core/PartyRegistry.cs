@@ -125,13 +125,27 @@ public sealed class PartyRegistry
                 return Result(false, "You cannot invite yourself.", affected);
             if (!inviteeIsOnline)
                 return Result(false, "The selected character is not online.", affected);
-            if (!_partyByMember.TryGetValue(leaderEntityId, out string partyId) ||
-                !_parties.TryGetValue(partyId, out PartyRecord party))
-                return Result(false, "Create or join a party before inviting another character.", affected);
-            if (!string.Equals(party.LeaderEntityId, leaderEntityId, StringComparison.Ordinal))
-                return Result(false, "Only the party leader can send invitations.", affected);
             if (_partyByMember.ContainsKey(inviteeEntityId) || _partyByInvitee.ContainsKey(inviteeEntityId))
                 return Result(false, "That character already belongs to a party or has a pending invitation.", affected);
+            if (_partyByInvitee.ContainsKey(leaderEntityId))
+                return Result(false, "Accept or reject your pending party invitation before inviting someone else.", affected);
+
+            // The client enables InviteIntoParty while solo (PartySystem.NotInParty).
+            // Match that contract by creating the leader's party on the first invite.
+            if (!_partyByMember.TryGetValue(leaderEntityId, out string partyId) ||
+                !_parties.TryGetValue(partyId, out PartyRecord party))
+            {
+                party = new PartyRecord
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    LeaderEntityId = leaderEntityId
+                };
+                _parties.Add(party.Id, party);
+                _partyByMember.Add(leaderEntityId, party.Id);
+                affected.Add(leaderEntityId);
+            }
+            if (!string.Equals(party.LeaderEntityId, leaderEntityId, StringComparison.Ordinal))
+                return Result(false, "Only the party leader can send invitations.", affected);
             if (1 + party.Members.Count >= MaximumMembers)
                 return Result(false, "The party is full.", affected);
 

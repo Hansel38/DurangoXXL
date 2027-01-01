@@ -949,6 +949,64 @@ public class Gateway
         return new WebServer.JsonResponse(body.ToString());
     }
 
+    /// <summary>
+    /// Build the public search response consumed by client PlayerInfoManager.SearchPlayerInfos.
+    /// The client expects FoundPlayersJson { players: [{ entity_id, freq, name }] }.
+    /// This deliberately exposes only public character metadata, never account or save data.
+    /// </summary>
+    public static JObject BuildPublicPlayerSearchResponse(
+        IEnumerable<PlayerContext> contexts, string nameQuery, string frequencyQuery)
+    {
+        const int maximumResults = 100;
+        string nameFilter = (nameQuery ?? string.Empty).Trim();
+        string frequencyFilter = (frequencyQuery ?? string.Empty).Trim();
+        bool filterFrequency = frequencyFilter.Length > 0;
+        int requestedFrequency = 0;
+        if (filterFrequency &&
+            !int.TryParse(frequencyFilter, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out requestedFrequency))
+        {
+            return new JObject { ["players"] = new JArray() };
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var matches = new List<(string EntityId, string Name, int Frequency)>();
+        foreach (PlayerContext context in contexts ?? Enumerable.Empty<PlayerContext>())
+        {
+            if (context == null) continue;
+            string entityId = !string.IsNullOrWhiteSpace(context.EntityId)
+                ? context.EntityId
+                : context.AppearPlayer.EntityId;
+            if (string.IsNullOrWhiteSpace(entityId) || !seen.Add(entityId)) continue;
+
+            string name = context.PlayerInfo?.PlayerName;
+            if (string.IsNullOrWhiteSpace(name)) name = context.AppearPlayer.Name;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (nameFilter.Length > 0 &&
+                name.IndexOf(nameFilter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+            int frequency = context.AppearPlayer.Freq;
+            if (filterFrequency && frequency != requestedFrequency) continue;
+            matches.Add((entityId, name, frequency));
+        }
+
+        var players = new JArray();
+        foreach (var match in matches
+                     .OrderBy(player => player.Name, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(player => player.EntityId, StringComparer.Ordinal)
+                     .Take(maximumResults))
+        {
+            players.Add(new JObject
+            {
+                ["entity_id"] = match.EntityId,
+                ["freq"] = match.Frequency,
+                ["name"] = match.Name
+            });
+        }
+
+        return new JObject { ["players"] = players };
+    }
+
     /// <summary>หา context จาก Authorization header (session token — client ใส่ทุก request แบบ auth)</summary>
     private bool AllowAuthAttempt(HttpListenerRequest request)
     {
@@ -1208,6 +1266,23 @@ public class Gateway
                         : new WebServer.JsonResponse(clan.ToClientJson().ToString());
                 };
             }
+        }
+
+        // Search endpoint used by client PlayerInfoManager.SearchPlayerInfos:
+        // GET /players?name=<escaped>&freq=<escaped> -> FoundPlayersJson { players: [...] }.
+        if (string.Equals(pathOnly, "/players", StringComparison.OrdinalIgnoreCase))
+        {
+            return (HttpListenerRequest request, Dictionary<string, string> _) =>
+            {
+                if (!string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                    return new WebServer.NotFountResponse();
+
+                JObject result = BuildPublicPlayerSearchResponse(
+                    _host.Contexts.Select(context => context?.Player),
+                    request.QueryString["name"],
+                    request.QueryString["freq"]);
+                return new WebServer.JsonResponse(result.ToString());
+            };
         }
 
         // ชื่อ/หน้าตาตัวละคร — EstateOwnerWidget กับป็อปอัปอื่นยิง GET /players/<entityId>
