@@ -13,25 +13,42 @@ internal static class Program
     {
         if (args.Length == 2 && args[0] == "--self-test")
             return LauncherChecks.Run(args[1]).GetAwaiter().GetResult();
-        string root = AppContext.BaseDirectory;
-        for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)
-            if (Directory.Exists(Path.Combine(dir.FullName, ".git")) ||
-                Directory.Exists(Path.Combine(dir.FullName, "game")))
+        string executablePath = typeof(Program).Assembly.Location;
+        if (string.IsNullOrWhiteSpace(executablePath))
+            executablePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ProjectDoorango.exe");
+        executablePath = Path.GetFullPath(executablePath);
+        string executableDirectory = Path.GetDirectoryName(executablePath) ?? AppContext.BaseDirectory;
+
+        // Only an actual ProjectDoorango checkout is treated as the project root.
+        // An unrelated parent containing a directory named "game" must not redirect
+        // a portable launcher copied to an arbitrary folder.
+        string root = executableDirectory;
+        for (var dir = new DirectoryInfo(executableDirectory); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "launcher", "ProjectDoorango.Launcher.csproj")) &&
+                File.Exists(Path.Combine(dir.FullName, "server", "DurangoServer.csproj")))
             { root = dir.FullName; break; }
+
         if (args.Length == 2 && args[0] == "--download-smoke")
             return LauncherChecks.DownloadSmoke(root, args[1]).GetAwaiter().GetResult();
 
         string? clientDirectory = null;
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i] == "--root" && i + 1 < args.Length)
+            if (args[i] == "--root")
+            {
+                if (i + 1 >= args.Length) throw new ArgumentException("--root requires a directory path.");
                 root = Path.GetFullPath(args[++i]);
-            else if (args[i] == "--client" && i + 1 < args.Length)
+            }
+            else if (args[i] == "--client")
+            {
+                if (i + 1 >= args.Length) throw new ArgumentException("--client requires a directory path.");
                 clientDirectory = Path.GetFullPath(args[++i]);
+            }
         }
 
         bool preview = args.Length >= 2 && args[0] == "--preview";
         if (preview && args.Length > 3) root = Path.GetFullPath(args[3]);
+        string instanceDirectory = LauncherService.GetLauncherInstanceDirectory(executablePath);
         var app = new Application();
         app.DispatcherUnhandledException += (_, e) =>
         {
@@ -39,7 +56,7 @@ internal static class Program
             e.Handled = true;
         };
         MainWindow window;
-        try { window = new MainWindow(root, preview, clientDirectory); }
+        try { window = new MainWindow(root, preview, clientDirectory, instanceDirectory); }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             MessageBox.Show(error.Message, "ProjectDoorango client folder", MessageBoxButton.OK, MessageBoxImage.Error);
