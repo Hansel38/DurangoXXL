@@ -216,6 +216,8 @@ public class Gateway
                 // ต้นฉบับ: CurrentBundleVersion.GetClientVersion() = "5.2.1"
                 ["server_version"] = "5.2.1",
                 ["compatible"] = compatible,
+                // The title-screen footer reads this field from /knock to select Online/Offline mode.
+                ["cluster_mode"] = Host.ClusterMode.ToString(),
                 // ⚠️ ต้องมีลิงก์โหลดคู่กับ compatible=false เสมอ ไม่งั้นผู้เล่นตันที่หน้า error
                 // โดยไม่รู้ว่าต้องไปโหลดที่ไหน (audit ระบุไว้เป็นข้อ high แยกต่างหาก)
                 ["download_url"] = DownloadUrl ?? "",
