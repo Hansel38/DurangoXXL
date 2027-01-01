@@ -519,7 +519,7 @@ public sealed class LauncherService : IDisposable
         string job = NewJob();
         try
         {
-            string stagedGame = await PreparePackageAsync(snapshot, "game", job, progress, token);
+            string stagedGame = await PrepareClientPackageAsync(snapshot, job, progress, token);
             if (!File.Exists(Path.Combine(stagedGame, "DurangoV2.exe"))) throw new IOException("Client archive is missing the game executable.");
             if (!File.Exists(Path.Combine(stagedGame, "UnityPlayer.dll")) || !Directory.Exists(Path.Combine(stagedGame, "DurangoV2_Data")))
                 throw new IOException("The client archive is missing required Unity files.");
@@ -546,7 +546,7 @@ public sealed class LauncherService : IDisposable
         catch { if (previous) Directory.Move(backup, target); throw; }
     }
 
-    async Task<string> PreparePackageAsync(RepositorySnapshot snapshot, string folder, string job,
+    async Task<string> PrepareClientPackageAsync(RepositorySnapshot snapshot, string job,
         IProgress<TransferProgress> progress, CancellationToken token)
     {
         if (snapshot.Commit.Length != 40 || !snapshot.Commit.All(Uri.IsHexDigit)) throw new IOException("Invalid commit identifier.");
@@ -561,20 +561,22 @@ public sealed class LauncherService : IDisposable
         }
         else log("Reusing downloaded ProjectDoorango archive @ " + snapshot.Revision);
         string unpacked = Path.Combine(job, "unpacked");
-        string package = "ProjectDoorango-" + snapshot.Commit + "/" + folder + "/";
-        string staged = Path.Combine(unpacked, "ProjectDoorango-" + snapshot.Commit, folder);
+        const string clientFolder = "game";
+        string package = "ProjectDoorango-" + snapshot.Commit + "/" + clientFolder + "/";
+        string staged = Path.Combine(unpacked, "ProjectDoorango-" + snapshot.Commit, clientFolder);
         try
         {
             await Task.Run(() => ExtractAsync(zip, unpacked, progress, token, package), token);
-            await Task.Run(() => VerifyFilesAsync(staged, snapshot.Files, folder, progress, token), token);
+            await Task.Run(() => VerifyClientFilesAsync(staged, snapshot.Files, progress, token), token);
         }
         catch (InvalidDataException) { File.Delete(zip); throw; }
         return staged;
     }
 
-    public static async Task VerifyFilesAsync(string directory, RepositoryFile[] files, string folder,
+    static async Task VerifyClientFilesAsync(string directory, RepositoryFile[] files,
         IProgress<TransferProgress> progress, CancellationToken token)
     {
+        const string folder = "game";
         var expected = files.Where(f => f.Path.StartsWith(folder + "/", StringComparison.Ordinal)).ToArray();
         if (expected.Length == 0 || !Directory.Exists(directory)) throw new InvalidDataException("Archive is missing the requested package.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
