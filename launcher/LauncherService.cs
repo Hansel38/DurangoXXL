@@ -25,36 +25,79 @@ public sealed class LauncherService : IDisposable
     public const string Repository = "Kappach1n0D3V/ProjectDoorango";
     readonly HttpClient http = new() { Timeout = Timeout.InfiniteTimeSpan };
     readonly Action<string> log;
+    readonly string legacyState;
+    FileStream? clientLease;
+    string? leasedClientIdentity;
+
     public string Root { get; }
     public string Game { get; private set; } = string.Empty;
     public string Server => Path.Combine(Root, "server");
-    public string State => Path.Combine(Root, ".launcher");
+    // Runtime state belongs to this launcher copy, never to the game folder or
+    // the directory from which Windows happened to start the process.
+    public string State { get; }
     public string ClientIdentity => GetClientIdentity(Game);
-    public string ClientState => Path.Combine(State, "client-instances", ClientIdentity);
-    // Keep the legacy settings file only for the original default client. Every
-    // additional client folder owns its own settings file and mutable work state.
-    public string SettingsPath => string.Equals(
-        ClientIdentity, GetClientIdentity(Path.Combine(Root, "game")), StringComparison.Ordinal)
-            ? Path.Combine(State, "settings.json")
-            : Path.Combine(ClientState, "settings.json");
+    public string ClientState => Path.Combine(State, "clients", ClientIdentity);
+    public string SettingsPath => Path.Combine(ClientState, "settings.json");
     public string LogPath => Path.Combine(ClientState, "launcher.log");
     public string DownloadCachePath => Path.Combine(ClientState, "downloads");
     public string StagingPath => Path.Combine(ClientState, "staging");
+    public string BackupPath
+    {
+        get
+        {
+            string current = Path.Combine(ClientState, "backups");
+            string legacy = Path.Combine(LegacyClientState, "backups");
+            return !Directory.Exists(current) && Directory.Exists(legacy) ? legacy : current;
+        }
+    }
     public string AuthSessionPath
     {
         get
         {
-            string localRoot = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectDoorango");
-            string defaultIdentity = GetClientIdentity(Path.Combine(Root, "game"));
-            // Preserve the pre-existing default launcher session for the original client folder.
-            return string.Equals(ClientIdentity, defaultIdentity, StringComparison.Ordinal)
-                ? Path.Combine(localRoot, "auth-session.v1.dat")
-                : Path.Combine(localRoot, "instances", ClientIdentity, "auth-session.v1.dat");
+            string path = Path.Combine(ClientState, "auth-session.v1.dat");
+            MigrateLegacyAuthSession(path);
+            return path;
         }
     }
     public bool GameInstalled => File.Exists(Path.Combine(Game, "DurangoV2.exe")) &&
         File.Exists(Path.Combine(Game, "UnityPlayer.dll")) && Directory.Exists(Path.Combine(Game, "DurangoV2_Data"));
+
+    private string LegacyClientState => Path.Combine(legacyState, "client-instances", ClientIdentity);
+    private string LegacySettingsPath
+    {
+        get
+        {
+            string defaultIdentity = GetClientIdentity(Path.Combine(Root, "game"));
+            return string.Equals(ClientIdentity, defaultIdentity, StringComparison.Ordinal)
+                ? Path.Combine(legacyState, "settings.json")
+                : Path.Combine(LegacyClientState, "settings.json");
+        }
+    }
+    private string SelectionPath => Path.Combine(State, "launcher.json");
+
+    private sealed record LauncherInstancePreferences(string ClientDirectory);
+
+    public static string GetLauncherInstanceDirectory(string executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath))
+            throw new ArgumentException("A launcher executable path is required.", nameof(executablePath));
+
+        string canonical = Path.GetFullPath(executablePath);
+        try
+        {
+            FileSystemInfo? target = new FileInfo(canonical).ResolveLinkTarget(returnFinalTarget: true);
+            if (target is FileInfo file) canonical = Path.GetFullPath(file.FullName);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+
+        string identity = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(canonical.ToUpperInvariant()))).ToLowerInvariant();
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local))
+            throw new InvalidOperationException("Windows Local AppData is unavailable; launcher state cannot be stored safely.");
+        return Path.Combine(local, "ProjectDoorango", "launcher-instances", identity);
+    }
 
     const uint ProcessQueryLimitedInformation = 0x1000;
 
@@ -98,40 +141,80 @@ public sealed class LauncherService : IDisposable
             string.Equals(GetClientIdentity(directory), ClientIdentity, StringComparison.Ordinal);
     }
 
-    public bool GameRunning
+    public bool GameRunning => !string.IsNullOrWhiteSpace(Game) && IsGameRunningForClient(Game);
+
+    private static bool IsGameRunningForClient(string directory)
     {
-        get
+        string identity = GetClientIdentity(directory);
+        foreach (var process in Process.GetProcessesByName("DurangoV2"))
+            using (process)
+            {
+                string? executable = TryGetProcessImagePath(process);
+                string? processDirectory = string.IsNullOrWhiteSpace(executable) ? null : Path.GetDirectoryName(executable);
+                if (!string.IsNullOrWhiteSpace(processDirectory) &&
+                    string.Equals(GetClientIdentity(processDirectory), identity, StringComparison.Ordinal))
+                    return true;
+            }
+        return false;
+    }
+
+    private static FileStream AcquireClientLease(string identity)
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(local))
+            throw new InvalidOperationException("Windows Local AppData is unavailable; client folder isolation cannot be enforced.");
+        string directory = Path.Combine(local, "ProjectDoorango", "client-locks");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, identity + ".lock");
+        try
         {
-            if (string.IsNullOrWhiteSpace(Game)) return false;
-            foreach (var process in Process.GetProcessesByName("DurangoV2"))
-                using (process)
-                {
-                    // An inaccessible or already-exited process cannot safely be
-                    // attributed to this client. Never treat it as a match for every
-                    // launcher instance.
-                    string? executable = TryGetProcessImagePath(process);
-                    if (IsGameExecutableForSelectedClient(executable)) return true;
-                }
-            return false;
+            // FileShare.None is enforced by Windows across independent processes.
+            // The file may remain on disk; the exclusive open handle is the lock.
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException error)
+        {
+            throw new InvalidOperationException(
+                "This Durango client folder is already open in another ProjectDoorango launcher. Close that launcher, or select a different client folder for each simultaneous instance.",
+                error);
         }
     }
 
-    public LauncherService(string root, Action<string> log, string? clientDirectory = null)
+    public LauncherService(
+        string root, Action<string> log, string? clientDirectory = null, string? instanceDirectory = null)
     {
         Root = Path.GetFullPath(root);
+        legacyState = Path.Combine(Root, ".launcher");
+        State = Path.GetFullPath(instanceDirectory ?? legacyState);
         this.log = log;
         Directory.CreateDirectory(State);
 
-        // The default client path is intentionally per launcher invocation.
-        // A second launcher must pass --client explicitly so instances never overwrite
-        // one shared "selected client" setting in the project root.
-        SetClientDirectory(clientDirectory ?? Path.Combine(Root, "game"));
+        string selectedClient = clientDirectory ?? LoadSelectedClientDirectory() ?? Path.Combine(Root, "game");
+        SetClientDirectoryCore(selectedClient, persistSelection: false);
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ProjectDoorango-Launcher/0.1");
     }
 
-    public void SetClientDirectory(string directory)
+    private string? LoadSelectedClientDirectory()
     {
-        if (GameRunning)
+        if (!File.Exists(SelectionPath)) return null;
+        try
+        {
+            LauncherInstancePreferences? preferences =
+                JsonSerializer.Deserialize<LauncherInstancePreferences>(File.ReadAllText(SelectionPath));
+            return string.IsNullOrWhiteSpace(preferences?.ClientDirectory) ? null : preferences.ClientDirectory;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void SetClientDirectory(string directory) =>
+        SetClientDirectoryCore(directory, persistSelection: true);
+
+    private void SetClientDirectoryCore(string directory, bool persistSelection)
+    {
+        if (!string.IsNullOrWhiteSpace(Game) && GameRunning)
             throw new InvalidOperationException("Close the selected Durango client before changing its folder.");
 
         if (string.IsNullOrWhiteSpace(directory))
@@ -139,23 +222,99 @@ public sealed class LauncherService : IDisposable
 
         string fullPath = Path.GetFullPath(Environment.ExpandEnvironmentVariables(directory.Trim().Trim('"')));
         string resolvedPath = ResolveDirectoryPath(fullPath);
+        string resolvedRoot = Path.GetFullPath(Root);
+        string resolvedServer = ResolveDirectoryPath(Server);
+        string resolvedState = ResolveDirectoryPath(State);
+        string clientStorage = Path.Combine(State, "clients");
 
-        if (string.Equals(resolvedPath, Path.GetFullPath(Root), StringComparison.OrdinalIgnoreCase) ||
-            IsSameOrInside(resolvedPath, Server) || IsSameOrInside(ResolveDirectoryPath(Server), resolvedPath) ||
-            IsSameOrInside(resolvedPath, State) || IsSameOrInside(ResolveDirectoryPath(State), resolvedPath) ||
+        if (string.Equals(resolvedPath, resolvedRoot, StringComparison.OrdinalIgnoreCase) ||
+            IsSameOrInside(resolvedPath, Server) || IsSameOrInside(resolvedServer, resolvedPath) ||
+            IsSameOrInside(resolvedState, resolvedPath) ||
+            IsSameOrInside(resolvedPath, clientStorage) || IsSameOrInside(clientStorage, resolvedPath) ||
             IsSameOrInside(Root, resolvedPath))
-            throw new InvalidOperationException("The client folder cannot be the project root, server folder, launcher state folder, or a parent of the project.");
+            throw new InvalidOperationException(
+                "The client folder cannot contain the launcher executable, launcher state, server files, or the project root. Choose a separate game folder.");
 
-        Directory.CreateDirectory(fullPath);
+        if (File.Exists(fullPath))
+            throw new InvalidOperationException("The selected client path is a file, not a folder.");
+
         bool hasExecutable = File.Exists(Path.Combine(fullPath, "DurangoV2.exe"));
         bool hasUnityPlayer = File.Exists(Path.Combine(fullPath, "UnityPlayer.dll"));
         bool hasData = Directory.Exists(Path.Combine(fullPath, "DurangoV2_Data"));
-        bool hasAnyContent = Directory.EnumerateFileSystemEntries(fullPath).Any();
+        bool hasAnyContent = Directory.Exists(fullPath) && Directory.EnumerateFileSystemEntries(fullPath).Any();
         if (hasAnyContent && !(hasExecutable && hasUnityPlayer && hasData))
-            throw new InvalidOperationException("The selected folder is not a complete Durango client. Select a folder containing DurangoV2.exe, UnityPlayer.dll, and DurangoV2_Data.");
+            throw new InvalidOperationException(
+                "The selected folder is not a complete Durango client. Select a folder containing DurangoV2.exe, UnityPlayer.dll, and DurangoV2_Data, or an empty folder.");
+
+        string identity = GetClientIdentity(fullPath);
+        if (IsGameRunningForClient(fullPath))
+            throw new InvalidOperationException("Durango is already running from this client folder. Close that game before opening another launcher instance.");
+
+        FileStream? nextLease = null;
+        if (!string.Equals(identity, leasedClientIdentity, StringComparison.Ordinal))
+            nextLease = AcquireClientLease(identity);
+
+        try
+        {
+            Directory.CreateDirectory(fullPath);
+            Directory.CreateDirectory(Path.Combine(State, "clients", identity));
+        }
+        catch
+        {
+            nextLease?.Dispose();
+            throw;
+        }
+
+        FileStream? previousLease = null;
+        if (nextLease != null)
+        {
+            previousLease = clientLease;
+            clientLease = nextLease;
+            leasedClientIdentity = identity;
+        }
 
         Game = fullPath;
-        Directory.CreateDirectory(ClientState);
+        previousLease?.Dispose();
+
+        if (persistSelection)
+            AtomicWrite(SelectionPath, JsonSerializer.Serialize(new LauncherInstancePreferences(Game)));
+    }
+
+    private string LegacyAuthSessionPath
+    {
+        get
+        {
+            string localRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectDoorango");
+            string defaultIdentity = GetClientIdentity(Path.Combine(Root, "game"));
+            return string.Equals(ClientIdentity, defaultIdentity, StringComparison.Ordinal)
+                ? Path.Combine(localRoot, "auth-session.v1.dat")
+                : Path.Combine(localRoot, "instances", ClientIdentity, "auth-session.v1.dat");
+        }
+    }
+
+    private void MigrateLegacyAuthSession(string target)
+    {
+        string marker = target + ".legacy-migrated";
+        if (File.Exists(target) || File.Exists(marker)) return;
+        string legacy = LegacyAuthSessionPath;
+        if (!File.Exists(legacy)) return;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(legacy, target, overwrite: false);
+            AtomicWrite(marker, "1");
+            log("Migrated the encrypted login session into this launcher instance.");
+        }
+        catch (IOException error)
+        {
+            if (!File.Exists(target)) log("Could not migrate the previous encrypted login session: " + error.Message);
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            log("Could not migrate the previous encrypted login session: " + error.Message);
+        }
     }
 
     private static bool IsSameOrInside(string path, string parent)
@@ -189,9 +348,14 @@ public sealed class LauncherService : IDisposable
     public Preferences LoadPreferences()
     {
         Preferences prefs = new();
-        string path = SettingsPath;
+        string path = File.Exists(SettingsPath) ? SettingsPath : LegacySettingsPath;
         if (File.Exists(path))
-            try { prefs = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path)) ?? prefs; }
+            try
+            {
+                prefs = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path)) ?? prefs;
+                if (!string.Equals(path, SettingsPath, StringComparison.OrdinalIgnoreCase))
+                    AtomicWrite(SettingsPath, JsonSerializer.Serialize(prefs));
+            }
             catch (JsonException) { log("Saved launcher settings could not be read. Using defaults."); }
         string config = Path.Combine(Game, "offserver.txt");
         if (File.Exists(config))
@@ -406,13 +570,25 @@ public sealed class LauncherService : IDisposable
 
     static void AtomicWrite(string path, string text)
     {
-        File.WriteAllText(path + ".tmp", text);
-        File.Move(path + ".tmp", path, true);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, text);
+            File.Move(temporary, path, true);
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     public string InstalledVersion()
     {
         string path = Path.Combine(ClientState, "client-version.txt");
+        if (!File.Exists(path)) path = Path.Combine(LegacyClientState, "client-version.txt");
         return GameInstalled ? (File.Exists(path) ? File.ReadAllText(path).Trim() : "Existing installation") : "Not installed";
     }
 
@@ -574,7 +750,7 @@ public sealed class LauncherService : IDisposable
             string config = Path.Combine(Game, "offserver.txt");
             string preserved = File.Exists(config) ? File.ReadAllText(config) : "name=ProjectDoorango\n";
             File.WriteAllText(Path.Combine(stagedGame, "offserver.txt"), UpdateGateway(preserved, prefs.Gateway));
-            InstallDirectory(stagedGame, Game, Path.Combine(ClientState, "backups"));
+            InstallDirectory(stagedGame, Game, BackupPath);
             AtomicWrite(Path.Combine(ClientState, "client-version.txt"), snapshot.Commit);
             log("ProjectDoorango client @ " + snapshot.Revision + " installed. Previous installation retained in backups.");
             progress.Report(new("Client ready", 100));
@@ -671,6 +847,12 @@ public sealed class LauncherService : IDisposable
         log("Game launched.");
     }
 
-    public void Dispose() { http.Dispose(); }
+    public void Dispose()
+    {
+        clientLease?.Dispose();
+        clientLease = null;
+        leasedClientIdentity = null;
+        http.Dispose();
+    }
 }
 
