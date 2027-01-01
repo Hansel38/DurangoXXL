@@ -92,6 +92,16 @@ internal static class LauncherChecks
                 return Task.CompletedTask;
             }, "a second launcher cannot claim a client folder already in use");
 
+            string partialClient = Path.Combine(root, "client-partial");
+            Directory.CreateDirectory(partialClient);
+            File.WriteAllText(Path.Combine(partialClient, "unrelated.txt"), "not a game client");
+            await Reject(() =>
+            {
+                using var invalidClient = new LauncherService(
+                    root, _ => { }, partialClient, Path.Combine(root, "partial-client-launcher"));
+                return Task.CompletedTask;
+            }, "client selector still rejects incomplete folders containing unrelated files");
+
             string crossProcessClient = Path.Combine(root, "cross-process-client");
             using (var lockOwner = new LauncherService(
                        root, _ => { }, crossProcessClient, Path.Combine(root, "cross-process-owner")))
