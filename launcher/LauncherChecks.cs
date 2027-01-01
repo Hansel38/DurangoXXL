@@ -31,6 +31,15 @@ internal static class LauncherChecks
         var progress = new InlineProgress();
         try
         {
+            string launcherCopyA = Path.Combine(root, "portable-a", "ProjectDoorango.exe");
+            string launcherCopyB = Path.Combine(root, "portable-b", "ProjectDoorango.exe");
+            Check(LauncherService.GetLauncherInstanceDirectory(launcherCopyA) !=
+                  LauncherService.GetLauncherInstanceDirectory(launcherCopyB),
+                  "separate launcher executable locations receive independent AppData roots");
+            Check(LauncherService.GetLauncherInstanceDirectory(launcherCopyA) ==
+                  LauncherService.GetLauncherInstanceDirectory(launcherCopyA),
+                  "a launcher keeps a stable AppData root when it remains in the same location");
+
             using var service = new LauncherService(root, _ => { });
             Directory.CreateDirectory(service.Game);
 
@@ -51,6 +60,9 @@ internal static class LauncherChecks
                     "different client folders receive independent staging folders");
                 Check(service.AuthSessionPath != secondaryClient.AuthSessionPath,
                     "different client folders receive independent encrypted login-session stores");
+                Check(service.State == secondaryClient.State &&
+                      service.ClientState != secondaryClient.ClientState,
+                    "one launcher keeps isolated per-client state below its private instance root");
                 Check(service.IsGameExecutableForSelectedClient(Path.Combine(service.Game, "DurangoV2.exe")),
                     "launcher recognizes a game process from its own client folder");
                 Check(!secondaryClient.IsGameExecutableForSelectedClient(Path.Combine(service.Game, "DurangoV2.exe")),
@@ -67,6 +79,56 @@ internal static class LauncherChecks
                     return Task.CompletedTask;
                 }, "client folder selector rejects the server directory");
             }
+
+            await Reject(() =>
+            {
+                using var duplicate = new LauncherService(root, _ => { });
+                return Task.CompletedTask;
+            }, "a second launcher cannot claim a client folder already in use");
+
+            string externalClientDirectory = Path.Combine(
+                Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external-client");
+            try
+            {
+                using var externalClient = new LauncherService(root, _ => { }, externalClientDirectory,
+                    Path.Combine(root, "portable-instance-external"));
+                Check(Path.GetFullPath(externalClient.Game) == Path.GetFullPath(externalClientDirectory),
+                    "launcher can target a client folder outside its own and project directories");
+            }
+            finally
+            {
+                if (Directory.Exists(externalClientDirectory))
+                    Directory.Delete(externalClientDirectory, true);
+            }
+
+            string isolatedClientDirectory = Path.Combine(root, "client-isolated");
+            string instanceOne = Path.Combine(root, "launcher-instance-one");
+            string instanceTwo = Path.Combine(root, "launcher-instance-two");
+            string firstSessionPath;
+            using (var firstInstance = new LauncherService(root, _ => { }, isolatedClientDirectory, instanceOne))
+            {
+                firstSessionPath = firstInstance.AuthSessionPath;
+                await Reject(() =>
+                {
+                    using var duplicateCopy = new LauncherService(root, _ => { }, isolatedClientDirectory, instanceTwo);
+                    return Task.CompletedTask;
+                }, "different launcher copies cannot concurrently claim the same physical client folder");
+            }
+            using (var secondInstance = new LauncherService(root, _ => { }, isolatedClientDirectory, instanceTwo))
+            {
+                Check(secondInstance.AuthSessionPath != firstSessionPath &&
+                      secondInstance.ClientState != Path.Combine(instanceOne, "clients", secondInstance.ClientIdentity),
+                      "different launcher copies receive independent client state and login sessions");
+            }
+
+            string rememberedDefault = Path.Combine(root, "remembered-default-client");
+            string rememberedClient = Path.Combine(root, "remembered-client");
+            string rememberedInstance = Path.Combine(root, "remembered-launcher");
+            using (var remembered = new LauncherService(root, _ => { }, rememberedDefault, rememberedInstance))
+                remembered.SetClientDirectory(rememberedClient);
+            using (var reopened = new LauncherService(root, _ => { }, null, rememberedInstance))
+                Check(Path.GetFullPath(reopened.Game) == Path.GetFullPath(rememberedClient),
+                    "each launcher copy remembers its own selected client folder");
 
             string config = "# keep comment\r\naccount=keep-this-key\r\nname=My world\r\ngateway=http://old:80\r\ngateway=http://duplicate:80\r\n";
             File.WriteAllText(Path.Combine(service.Game, "offserver.txt"), config);
