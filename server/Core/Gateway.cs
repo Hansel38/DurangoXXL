@@ -216,8 +216,6 @@ public class Gateway
                 // ต้นฉบับ: CurrentBundleVersion.GetClientVersion() = "5.2.1"
                 ["server_version"] = "5.2.1",
                 ["compatible"] = compatible,
-                // The title-screen footer reads this field from /knock to select Online/Offline mode.
-                ["cluster_mode"] = Host.ClusterMode.ToString(),
                 // ⚠️ ต้องมีลิงก์โหลดคู่กับ compatible=false เสมอ ไม่งั้นผู้เล่นตันที่หน้า error
                 // โดยไม่รู้ว่าต้องไปโหลดที่ไหน (audit ระบุไว้เป็นข้อ high แยกต่างหาก)
                 ["download_url"] = DownloadUrl ?? "",
@@ -225,6 +223,19 @@ public class Gateway
                 ["assetbundle_url_root"] = $"{RootUrl(request)}/live/{platform}/"
             };
             return new WebServer.JsonResponse(jObject.ToString());
+        };
+
+        // The Windows title screen polls GET /status every 10 seconds.
+        // Its status indicator is online only when the response contains "ok": true;
+        // "online" is the current player count shown by OffServerLink.
+        _webServer.GetRoute["/status"] = (HttpListenerRequest request, Dictionary<string, string> _) =>
+        {
+            int online = Math.Max(0, _host.PlayersOnline());
+            return new WebServer.JsonResponse(new JObject
+            {
+                ["ok"] = true,
+                ["online"] = online
+            }.ToString());
         };
 
         _webServer.GetRoute["/notice"] = (HttpListenerRequest request, Dictionary<string, string> _) =>
