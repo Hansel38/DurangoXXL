@@ -611,7 +611,7 @@ public partial class MainWindow : Window
             // Keep the window open so the user can inspect the server and retry.
             // Defer UI updates until the cancelled Closing event has fully returned.
             closing = false;
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 if (!IsLoaded || allowClose) return;
                 Progress.Visibility = Visibility.Collapsed;
