@@ -11,6 +11,19 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--client-lock-probe")
+        {
+            try
+            {
+                using var probe = new LauncherService(args[1], _ => { }, args[2], args[3]);
+                return 0;
+            }
+            catch (InvalidOperationException)
+            {
+                return 5;
+            }
+        }
+
         if (args.Length == 2 && args[0] == "--self-test")
             return LauncherChecks.Run(args[1]).GetAwaiter().GetResult();
         string executablePath = typeof(Program).Assembly.Location;
