@@ -162,15 +162,41 @@ public sealed class LauncherService : IDisposable
     private static bool IsGameRunningForClient(string directory)
     {
         string identity = GetClientIdentity(directory);
-        foreach (var process in Process.GetProcessesByName("DurangoV2"))
-            using (process)
-            {
-                string? executable = TryGetProcessImagePath(process);
-                string? processDirectory = string.IsNullOrWhiteSpace(executable) ? null : Path.GetDirectoryName(executable);
-                if (!string.IsNullOrWhiteSpace(processDirectory) &&
-                    string.Equals(GetClientIdentity(processDirectory), identity, StringComparison.Ordinal))
-                    return true;
-            }
+        try
+        {
+            foreach (var process in Process.GetProcessesByName("DurangoV2"))
+                using (process)
+                {
+                    string? executable = TryGetProcessImagePath(process);
+                    if (string.IsNullOrWhiteSpace(executable))
+                    {
+                        // Do not assume an inaccessible process belongs to another
+                        // client. The launcher closes after Play, so this check is
+                        // the remaining protection against replacing live game files.
+                        try
+                        {
+                            if (process.HasExited) continue;
+                        }
+                        catch
+                        {
+                            return true;
+                        }
+                        return true;
+                    }
+
+                    string? processDirectory = Path.GetDirectoryName(executable);
+                    if (string.IsNullOrWhiteSpace(processDirectory))
+                        return true;
+                    if (string.Equals(GetClientIdentity(processDirectory), identity, StringComparison.Ordinal))
+                        return true;
+                }
+        }
+        catch
+        {
+            // If Windows prevents a reliable process inventory, prefer blocking a
+            // client mutation over risking a live installation.
+            return true;
+        }
         return false;
     }
 
@@ -284,7 +310,8 @@ public sealed class LauncherService : IDisposable
 
         string identity = GetClientIdentity(fullPath);
         if (IsGameRunningForClient(fullPath))
-            throw new InvalidOperationException("Durango is already running from this client folder. Close that game before opening another launcher instance.");
+            throw new InvalidOperationException(
+                "A Durango process is running or Windows could not verify its installation path. Close the running game before opening or modifying this client folder.");
 
         FileStream? nextLease = null;
         if (!string.Equals(identity, leasedClientIdentity, StringComparison.Ordinal))
