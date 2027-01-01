@@ -18,11 +18,14 @@ The launcher manages each selected client's `offserver.txt` internally. It is no
 
 Use **Browse** under **Client folder** to select a client installation or an empty destination folder. An existing installation must contain `DurangoV2.exe`, `UnityPlayer.dll`, and `DurangoV2_Data`; an empty folder is populated when **Install game** runs. Each physical copy of `ProjectDoorango.exe` remembers its own selected client folder. Two launcher copies can run at the same time when they use different client folders. A Windows file lock prevents two launchers from controlling the same physical client folder simultaneously, because they would otherwise race while updating `offserver.txt` or replacing game files.
 
-For an existing client folder, pass its parent directory with `--root`. To select a different client installation, use `--client` with the full client folder path:
+To select an existing client folder from a shortcut or command line, pass its full path with `--client`. `--root` is optional and is only needed to point at a ProjectDoorango source checkout when automatic discovery is not suitable:
 
 ```powershell
-ProjectDoorango.exe --root "E:\\Durango\\DurangoXXL" --client "E:\\Durango\\DurangoXXL-Client2"
+ProjectDoorango.exe --client "E:\\Durango\\DurangoXXL\\client"
+ProjectDoorango.exe --client "E:\\Durango\\DurangoXXL-Client2"
 ```
+
+These commands may start the same EXE twice: each process uses its selected client's private state. Do not start two launcher processes against the same physical client folder; its game files and `offserver.txt` are shared.
 
 This lets separate launcher copies or shortcut-launched instances use different client folders while connecting to the same already-running server. Each launcher copy has a private state root under `%LOCALAPPDATA%\\ProjectDoorango\\launcher-instances\\<launcher-id>\\`; each selected client has its own settings, logs, staging area, download cache, backup path, installed-version marker, and encrypted login-session cache below that root. A global per-client lock under `%LOCALAPPDATA%\\ProjectDoorango\\client-locks\\` prevents simultaneous launcher processes from writing to the same physical client directory. The launcher has no application-wide single-instance lock: another launcher can remain open and operate on a different client folder without sharing its state. Launching two game clients still depends on the Durango executable permitting two concurrent processes; the launcher does not patch or bypass a game-level single-instance restriction.
 
