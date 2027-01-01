@@ -274,7 +274,10 @@ internal static class LauncherChecks
             await Reject(() => { LauncherService.NormalizeGateway("example.com/path"); return Task.CompletedTask; }, "IP entry rejects paths");
             foreach (string address in new[] { "file:///C:/test", "https://user:password@example.com", "https://example.com/path", "not a url" })
                 await Reject(() => { LauncherService.ParseGateway(address); return Task.CompletedTask; }, "reject invalid gateway " + address.Split(':')[0]);
-            Check(LauncherService.CanStartLocal("http://localhost:8190") && !LauncherService.CanStartLocal("https://example.com"), "remote gateways cannot start a local server");
+            Check(!typeof(LauncherService).GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                .Any(method => method.Name.Contains("Server", StringComparison.OrdinalIgnoreCase) &&
+                               (method.Name.StartsWith("Start", StringComparison.Ordinal) || method.Name.StartsWith("Stop", StringComparison.Ordinal) || method.Name.StartsWith("Install", StringComparison.Ordinal))),
+                "launcher exposes no server start, stop or install method");
             foreach (string bad in new[] { "../escape.txt", "x/../../escape.txt", "C:/escape.txt", "/escape.txt", "x\\..\\escape.txt", "x:stream", "CON.txt", "dir/file. " })
                 await Reject(() => { LauncherService.SafeArchivePath(root, bad); return Task.CompletedTask; }, "reject unsafe archive path " + bad);
             string zipPath = Path.Combine(root, "test.zip");
