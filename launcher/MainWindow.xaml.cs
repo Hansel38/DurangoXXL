@@ -535,6 +535,7 @@ public partial class MainWindow : Window
 
     async void Play(object sender, RoutedEventArgs e)
     {
+        bool gameStarted = false;
         await Run("Preparing Durango…", async token =>
         {
             if (!service.GameInstalled)
@@ -562,9 +563,14 @@ public partial class MainWindow : Window
             ServerAddressInput.Text = gateway;
             token.ThrowIfCancellationRequested();
             service.LaunchGame();
+            gameStarted = true;
             OperationText.Text = "Durango launched.";
             Log("Game launched using the selected server and account.");
         });
+
+        // Close only after the game process was successfully started and Run completed.
+        if (gameStarted)
+            Close();
     }
 
     void Cancel(object sender, RoutedEventArgs e)
