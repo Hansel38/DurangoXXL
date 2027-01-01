@@ -57,8 +57,8 @@ Copy `launcher/publish/ProjectDoorango.exe` to any launcher folder. The selected
 ## Verification
 
 ```powershell
-launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --self-test launcher-tests.log
-launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --download-smoke launcher-download-smoke.log
+dotnet launcher/bin/Release/net9.0-windows/ProjectDoorango.dll --self-test launcher-tests.log
+dotnet launcher/bin/Release/net9.0-windows/ProjectDoorango.dll --download-smoke launcher-download-smoke.log
 ```
 
 The self-checks exercise client-folder selection and per-client session isolation, settings preservation, unsafe/duplicate ZIP paths, extraction cancellation, successful/failed installation swaps, checksums, Git blob verification, the client-only download/install path using a local HTTP fixture, server-source exclusion, and the absence of server lifecycle APIs.
