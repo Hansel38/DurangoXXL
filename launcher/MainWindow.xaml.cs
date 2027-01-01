@@ -600,7 +600,7 @@ public partial class MainWindow : Window
             allowClose = true;
 
             // Queue the final Close after the current Closing event has returned.
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 if (allowClose && IsLoaded)
                     Close();
