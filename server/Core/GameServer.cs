@@ -119,6 +119,7 @@ public class GameServer
             _nextPartyExpiryCheckAt = now + 1.0;
             PartyRegistry.OperationResult expiredInvitations = _partyRegistry.ExpireInvitations();
             PublishPartyUpdates(expiredInvitations.AffectedEntityIds);
+            _chatService.PrunePartyHistory(_partyRegistry);
         }
     }
 
