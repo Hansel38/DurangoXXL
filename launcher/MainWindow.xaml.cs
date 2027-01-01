@@ -80,7 +80,7 @@ public partial class MainWindow : Window
         try
         {
             lock (service)
-                File.AppendAllText(Path.Combine(service.State, "launcher.log"), line + Environment.NewLine);
+                File.AppendAllText(service.LogPath, line + Environment.NewLine);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
