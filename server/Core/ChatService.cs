@@ -82,6 +82,26 @@ public sealed class ChatService
         });
     }
 
+    /// <summary>
+    /// Drop chat history for dissolved parties. Party IDs are unique, so keeping their
+    /// histories after the last member leaves only retains unreachable memory.
+    /// </summary>
+    public int PrunePartyHistory(PartyRegistry parties)
+    {
+        if (parties == null) return 0;
+
+        var activeChannels = new HashSet<string>(
+            parties.GetActivePartyIds().Select(id => "party:" + id), StringComparer.Ordinal);
+        lock (_gate)
+        {
+            string[] staleChannels = _history.Keys
+                .Where(key => key.StartsWith("party:", StringComparison.Ordinal) && !activeChannels.Contains(key))
+                .ToArray();
+            foreach (string channel in staleChannels) _history.Remove(channel);
+            return staleChannels.Length;
+        }
+    }
+
     public void Remove(Connection connection)
     {
         if (connection == null) return;

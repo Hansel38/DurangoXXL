@@ -310,6 +310,12 @@ public sealed class PartyRegistry
         }
     }
 
+    /// <summary>Return a stable snapshot of active party IDs for dependent services.</summary>
+    public IReadOnlyList<string> GetActivePartyIds()
+    {
+        lock (_gate) return _parties.Keys.ToArray();
+    }
+
     public OperationResult ExpireInvitations()
     {
         lock (_gate)

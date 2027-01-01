@@ -273,6 +273,35 @@ Expect(partyRegistry.RemoveDisconnected("party-expiry-leader").Success &&
        partyRegistry.GetFor("party-expiry-leader").Party == null,
     "disconnect cleanup removes the remaining solo party");
 
+var voluntaryLeaderLeaveRegistry = new PartyRegistry(() => 1200.0);
+Expect(voluntaryLeaderLeaveRegistry.Create("voluntary-leader").Success &&
+       voluntaryLeaderLeaveRegistry.Invite("voluntary-leader", "voluntary-member-1", true).Success &&
+       voluntaryLeaderLeaveRegistry.AcceptInvitation("voluntary-member-1").Success &&
+       voluntaryLeaderLeaveRegistry.Invite("voluntary-leader", "voluntary-member-2", true).Success &&
+       voluntaryLeaderLeaveRegistry.AcceptInvitation("voluntary-member-2").Success,
+    "voluntary leader departure fixture creates two accepted members");
+Expect(voluntaryLeaderLeaveRegistry.Leave("voluntary-leader").Success &&
+       voluntaryLeaderLeaveRegistry.GetFor("voluntary-member-1").Party.LeaderEntityId == "voluntary-member-1" &&
+       voluntaryLeaderLeaveRegistry.GetFor("voluntary-leader").Party == null,
+    "voluntarily leaving leader promotes the oldest accepted member");
+
+var pendingDisconnectRegistry = new PartyRegistry(() => 1300.0);
+Expect(pendingDisconnectRegistry.Create("pending-disconnect-leader").Success &&
+       pendingDisconnectRegistry.Invite("pending-disconnect-leader", "pending-disconnect-target", true).Success &&
+       pendingDisconnectRegistry.RemoveDisconnected("pending-disconnect-target").Success &&
+       pendingDisconnectRegistry.GetFor("pending-disconnect-target").Party == null &&
+       pendingDisconnectRegistry.GetFor("pending-disconnect-leader").Party.Members.Count == 0 &&
+       pendingDisconnectRegistry.Invite("pending-disconnect-leader", "pending-disconnect-target", true).Success,
+    "disconnecting a pending invitee clears the invitation and allows a fresh invite");
+
+var kickPendingRegistry = new PartyRegistry(() => 1400.0);
+Expect(kickPendingRegistry.Create("kick-pending-leader").Success &&
+       kickPendingRegistry.Invite("kick-pending-leader", "kick-pending-target", true).Success &&
+       kickPendingRegistry.Kick("kick-pending-leader", "kick-pending-target").Success &&
+       kickPendingRegistry.GetFor("kick-pending-target").Party == null &&
+       kickPendingRegistry.Invite("kick-pending-leader", "kick-pending-target", true).Success,
+    "leader can cancel a pending invite using KickPartyMember without leaving stale membership");
+
 // A solo client is allowed to invoke InviteIntoParty. The first valid invite
 // must create its party automatically; failed/offline attempts must not create one.
 var soloInviteRegistry = new PartyRegistry(() => 1500.0);
@@ -1058,6 +1087,17 @@ try
     Expect(peerReceivedHistory && peerHistory.Logs.Length == 1 &&
            peerHistory.Logs[0].EntityId == chatContextB.EntityId,
         "Radiotower party chat history is available to accepted members across islands");
+
+    Expect(chatService.PrunePartyHistory(chatPartyRegistry) == 0,
+        "active party chat history remains available while the party exists");
+    Expect(chatPartyRegistry.Leave(chatContextA.EntityId).Success &&
+           chatPartyRegistry.GetFor(chatContextB.EntityId).Party.LeaderEntityId == chatContextB.EntityId,
+        "voluntary party leader leave promotes the remaining accepted chat member");
+    Expect(chatPartyRegistry.Leave(chatContextB.EntityId).Success &&
+           chatPartyRegistry.GetFor(chatContextB.EntityId).Party == null,
+        "last accepted member leaving dissolves the party");
+    Expect(chatService.PrunePartyHistory(chatPartyRegistry) == 1,
+        "party chat history is removed after its party dissolves");
 
     chatService.Remove(sending);
     chatService.Remove(chatPeerServer);
