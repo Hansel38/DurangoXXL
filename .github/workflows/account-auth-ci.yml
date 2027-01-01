@@ -37,6 +37,22 @@ jobs:
       - name: Run character-owner migration self-test
         run: dotnet run --project .\tools\CharacterOwnerMigration\CharacterOwnerMigration.csproj -c Release --no-build -- --self-test
 
+      - name: Build client Friend List Party Invite patch tool
+        run: dotnet build .\tools\ClientFriendPartyInvitePatch\ClientFriendPartyInvitePatch.csproj -c Release
+
+      - name: Patch and verify an isolated copy of the client assembly
+        shell: pwsh
+        run: |
+          $managedSource = (Resolve-Path .\client\DurangoV2_Data\Managed).Path
+          $testManaged = Join-Path $env:RUNNER_TEMP "friend-party-managed"
+          New-Item -ItemType Directory -Path $testManaged -Force | Out-Null
+          Copy-Item (Join-Path $managedSource "*") $testManaged -Recurse -Force
+          $assemblyCopy = Join-Path $testManaged "Assembly-CSharp.dll"
+          dotnet run --project .\tools\ClientFriendPartyInvitePatch\ClientFriendPartyInvitePatch.csproj -c Release --no-build -- patch $assemblyCopy
+          if ($LASTEXITCODE -ne 0) { throw "Client assembly patch test failed" }
+          dotnet run --project .\tools\ClientFriendPartyInvitePatch\ClientFriendPartyInvitePatch.csproj -c Release --no-build -- verify $assemblyCopy
+          if ($LASTEXITCODE -ne 0) { throw "Client assembly verification failed" }
+
       - name: Build server and regression checks
         run: dotnet build .\tests\RegressionChecks.csproj -c Release --no-restore
 
