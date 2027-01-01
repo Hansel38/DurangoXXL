@@ -102,6 +102,18 @@ internal static class LauncherChecks
                 return Task.CompletedTask;
             }, "client selector still rejects incomplete folders containing unrelated files");
 
+            string launcherInsideClient = Path.Combine(root, "launcher-inside-client");
+            Directory.CreateDirectory(launcherInsideClient);
+            string launcherExeInsideClient = Path.Combine(launcherInsideClient, "ProjectDoorango.exe");
+            File.WriteAllText(launcherExeInsideClient, "test launcher");
+            await Reject(() =>
+            {
+                using var unsafeLauncher = new LauncherService(
+                    root, _ => { }, launcherInsideClient, Path.Combine(root, "launcher-inside-client-state"),
+                    launcherExeInsideClient);
+                return Task.CompletedTask;
+            }, "launcher refuses a client folder that contains its own executable");
+
             string crossProcessClient = Path.Combine(root, "cross-process-client");
             using (var lockOwner = new LauncherService(
                        root, _ => { }, crossProcessClient, Path.Combine(root, "cross-process-owner")))
