@@ -1,10 +1,10 @@
 # ProjectDoorango Launcher
 
-Native Windows x64 launcher. Download [ProjectDoorango.exe](https://github.com/Kappach1n0D3V/ProjectDoorango/releases/latest/download/ProjectDoorango.exe), put it in an empty writable folder and click **Install game**. Files are verified before the button changes to **Play**. Use **Start server (host your world)** to download and start a local world, or enter a remote IP/port and choose **Use server**. Play connects to the selected server without starting a local one.
+Native Windows x64 **client-only launcher**. Download [ProjectDoorango.exe](https://github.com/Kappach1n0D3V/ProjectDoorango/releases/latest/download/ProjectDoorango.exe), put it in an empty writable folder and click **Install game**. Client files are verified before the button changes to **Play**. Enter a gateway address for a server that is already running. The launcher never installs server source or runtime, builds a server, starts a local server, or stops a server.
 
 ## Try it
 
-Run `ProjectDoorango.exe` in the repository root. The packaged launcher is self-contained for Windows x64. It finds `game/` and `server/` beside the executable; development builds also find the repository above them.
+Run `ProjectDoorango.exe` in the repository root. The packaged launcher is self-contained for Windows x64. It finds `game/` beside the executable; development builds also find the repository root above the launcher.
 
 The launcher has a single home screen inspired by the supplied RO3Emu reference: no navigation sidebar or secondary menu. The header contains **Register**, **Login**, and **Logout**. The center panel accepts a gateway address and **Connect** tests it. The bottom dock shows the installed client version, readiness, and **Play**.
 
@@ -12,7 +12,7 @@ The launcher has a single home screen inspired by the supplied RO3Emu reference:
 - **Login:** signs in with **Account ID and password only**. Email is collected at registration but is not required when signing in.
 - **Logout:** revokes the current launcher session and clears its active game access key from the client configuration. It does not delete characters or server saves.
 - **Connect:** tests the gateway's `/knock` endpoint and saves the selected server address.
-- **Play:** installs the client when missing. If the selected gateway is localhost and the server is stopped, Play installs the server files if needed, starts the server, and then launches the client. Remote servers must already be online.
+- **Play:** installs the client when missing. Otherwise, it requires the selected server's `/knock` endpoint to respond before launching the client. If the server is offline, Play stops with an instruction to start it separately. This applies to localhost and remote gateways.
 
 The launcher manages each selected client's `offserver.txt` internally. It is not presented as a settings screen or file editor. The selected `account=` identity and `gateway=` address are preserved when that client is updated.
 
@@ -24,7 +24,7 @@ For an existing client folder, pass its parent directory with `--root`. To selec
 ProjectDoorango.exe --root "E:\\Durango\\DurangoXXL" --client "E:\\Durango\\DurangoXXL-Client2"
 ```
 
-This lets separate launcher processes use different client folders while sharing the same local server. Each folder gets its own `offserver.txt`, install-version/backup state, and encrypted login-session cache. The original default client continues to use the existing session-cache location. Launching two clients still depends on the Durango executable permitting two concurrent processes; the launcher does not patch or bypass a game-level single-instance restriction.
+This lets separate launcher processes use different client folders while connecting to the same already-running server. Each folder gets its own `offserver.txt`, install-version/backup state, and encrypted login-session cache. The original default client continues to use the existing session-cache location. Launching two clients still depends on the Durango executable permitting two concurrent processes; the launcher does not patch or bypass a game-level single-instance restriction.
 
 No separate .NET installation is required for players. Git checkouts use a local source build and require the .NET 9 SDK. Put the launcher in a writable folder, outside Program Files. Client backups consume disk space and are retained for manual recovery.
 
@@ -38,7 +38,7 @@ The launcher stores the session token and game access key in Windows DPAPI-prote
 
 ## Limitations
 
-The server runtime is pinned to v0.1.0 with an embedded SHA-256 checksum. Future server code changes require a new runtime and launcher release.
+The launcher does not bundle or install a server package, and has no server build, start, or stop controls. Client downloads use the repository archive but verify and extract only the client subtree. Server deployment and lifecycle are managed separately from the client launcher.
 
 Client installs use full commit archives, not incremental patches. The UI shows installed size; GitHub may not advertise the compressed download size, in which case the transfer shows bytes received and speed. The launcher has no launcher self-updater. Manually customized client files remain in the backup; only the connection/account configuration is carried into a replacement installation.
 
@@ -55,13 +55,12 @@ Copy `launcher/publish/ProjectDoorango.exe` to the installation root.
 
 ```powershell
 launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --self-test launcher-tests.log
-launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --server-smoke launcher-server-smoke.log
 launcher/bin/Release/net9.0-windows/ProjectDoorango.exe --download-smoke launcher-download-smoke.log
 ```
 
-The 48 self-checks exercise client-folder selection and per-client session isolation, settings preservation, unsafe/duplicate ZIP paths, extraction cancellation, successful/failed installation swaps, checksums, Git blob verification, the complete download/install path using a local HTTP fixture, shared archive reuse, and installation rollback behavior.
+The self-checks exercise client-folder selection and per-client session isolation, settings preservation, unsafe/duplicate ZIP paths, extraction cancellation, successful/failed installation swaps, checksums, Git blob verification, the client-only download/install path using a local HTTP fixture, server-source exclusion, and the absence of server lifecycle APIs.
 
-The server smoke check copies source/data into a temporary directory, downloads the published runtime and starts a real server on isolated ports, verifies readiness, requests graceful shutdown, and checks live ProjectDoorango commit metadata. It does not touch existing player saves. The download smoke check fetches the real repository archive, installs the client and server in isolation, verifies every installed repository file, and retains the archive in the normal download cache. Existing gameplay regressions also pass.
+The download smoke check fetches the ProjectDoorango repository archive, verifies and installs only the client subtree in isolation, confirms that server source is not installed, and retains the verified archive in the normal download cache. Existing server and gameplay regression checks remain separate from the launcher.
 
 ## Credits
 

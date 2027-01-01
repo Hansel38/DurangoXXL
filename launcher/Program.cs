@@ -15,9 +15,9 @@ internal static class Program
             return LauncherChecks.Run(args[1]).GetAwaiter().GetResult();
         string root = AppContext.BaseDirectory;
         for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)
-            if (Directory.Exists(Path.Combine(dir.FullName, "server"))) { root = dir.FullName; break; }
-        if (args.Length == 2 && args[0] == "--server-smoke")
-            return LauncherChecks.ServerSmoke(root, args[1]).GetAwaiter().GetResult();
+            if (Directory.Exists(Path.Combine(dir.FullName, ".git")) ||
+                Directory.Exists(Path.Combine(dir.FullName, "game")))
+            { root = dir.FullName; break; }
         if (args.Length == 2 && args[0] == "--download-smoke")
             return LauncherChecks.DownloadSmoke(root, args[1]).GetAwaiter().GetResult();
 

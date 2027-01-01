@@ -178,9 +178,7 @@ public partial class MainWindow : Window
             if (closing) return;
             string message = online
                 ? "Connected · " + prefs.Gateway
-                : LauncherService.CanStartLocal(prefs.Gateway)
-                    ? "Local server stopped · Play will start it"
-                    : "Server offline · check the address";
+                : "Server offline · start it separately, then retry";
             SetServerStatus(online, message);
             UpdateControls();
         }
@@ -269,7 +267,7 @@ public partial class MainWindow : Window
             if (!await service.IsOnlineAsync(gateway, token))
                 throw new InvalidOperationException("The server did not respond. Check the address and make sure the server is running.");
 
-            prefs = new Preferences(gateway, false);
+            prefs = new Preferences(gateway);
             service.SavePreferences(prefs);
             ServerAddressInput.Text = gateway;
             SetServerStatus(true, "Connected · " + gateway);
@@ -299,11 +297,11 @@ public partial class MainWindow : Window
                 LauncherAuthResult auth = await service.RegisterAccountAsync(
                     gateway, credentials.AccountId, credentials.Email, credentials.Password, legacyKey, token);
                 service.SaveAccountKey(auth.Session.GameAccountKey);
-                service.SavePreferences(new Preferences(gateway, false));
+                service.SavePreferences(new Preferences(gateway));
                 authSessions.Save(auth.Session);
                 activeSession = auth.Session;
                 activeAccountId = auth.Identity.AccountId;
-                prefs = new Preferences(gateway, false);
+                prefs = new Preferences(gateway);
                 ServerAddressInput.Text = gateway;
                 OperationText.Text = "Account registered.";
                 Log("Server account registration succeeded.");
@@ -333,11 +331,11 @@ public partial class MainWindow : Window
                 LauncherAuthResult auth = await service.LoginAccountAsync(
                     gateway, credentials.AccountId, credentials.Password, token);
                 service.SaveAccountKey(auth.Session.GameAccountKey);
-                service.SavePreferences(new Preferences(gateway, false));
+                service.SavePreferences(new Preferences(gateway));
                 authSessions.Save(auth.Session);
                 activeSession = auth.Session;
                 activeAccountId = auth.Identity.AccountId;
-                prefs = new Preferences(gateway, false);
+                prefs = new Preferences(gateway);
                 ServerAddressInput.Text = gateway;
                 OperationText.Text = "Signed in.";
                 Log("Server account login succeeded.");
@@ -537,6 +535,7 @@ public partial class MainWindow : Window
 
     async void Play(object sender, RoutedEventArgs e)
     {
+        bool gameStarted = false;
         await Run("Preparing Durango…", async token =>
         {
             if (!service.GameInstalled)
@@ -556,24 +555,22 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("Sign out and log in to the selected server before playing.");
             LauncherService.EnsureSecureAccountGateway(gateway);
             if (!await service.IsOnlineAsync(gateway, token))
-            {
-                if (!LauncherService.CanStartLocal(gateway))
-                    throw new InvalidOperationException("The selected server is offline. Connect to an available server first.");
+                throw new InvalidOperationException(
+                    "The selected server is offline. Start the server separately, then try again.");
 
-                if (!service.ServerInstalled)
-                    await service.InstallServerAsync(Transfer(), token, release);
-
-                await service.StartServerAsync(gateway, token);
-            }
-
-            prefs = new Preferences(gateway, false);
+            prefs = new Preferences(gateway);
             service.SavePreferences(prefs);
             ServerAddressInput.Text = gateway;
             token.ThrowIfCancellationRequested();
             service.LaunchGame();
+            gameStarted = true;
             OperationText.Text = "Durango launched.";
             Log("Game launched using the selected server and account.");
         });
+
+        // Close only after the game process was successfully started and Run completed.
+        if (gameStarted)
+            Close();
     }
 
     void Cancel(object sender, RoutedEventArgs e)
@@ -605,12 +602,11 @@ public partial class MainWindow : Window
             if (pendingOperation != null)
                 await pendingOperation;
 
-            await service.StopServerAsync();
             service.Dispose();
             allowClose = true;
 
             // Queue the final Close after the current Closing event has returned.
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 if (allowClose && IsLoaded)
                     Close();
@@ -621,14 +617,14 @@ public partial class MainWindow : Window
             // Keep the window open so the user can inspect the server and retry.
             // Defer UI updates until the cancelled Closing event has fully returned.
             closing = false;
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 if (!IsLoaded || allowClose) return;
                 Progress.Visibility = Visibility.Collapsed;
                 CancelButton.Visibility = Visibility.Collapsed;
                 UpdateControls();
-                OperationText.Text = "Could not stop cleanly: " + error.Message;
-                ReadyDescription.Text = "The server may still be running. Check Activity, then close again.";
+                OperationText.Text = "Could not close cleanly: " + error.Message;
+                ReadyDescription.Text = "Check the active operation in Activity, then try closing again.";
                 if (!preview) timer.Start();
             }));
         }
