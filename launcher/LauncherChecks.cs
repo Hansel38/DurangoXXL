@@ -59,6 +59,11 @@ internal static class LauncherChecks
                     "different client folders receive independent download caches");
                 Check(service.StagingPath != secondaryClient.StagingPath,
                     "different client folders receive independent staging folders");
+                Check(string.Equals(Path.GetPathRoot(service.StagingPath), Path.GetPathRoot(service.Game),
+                          StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(Path.GetPathRoot(service.BackupPath), Path.GetPathRoot(service.Game),
+                          StringComparison.OrdinalIgnoreCase),
+                      "staging and backups are placed on the same volume as the selected client");
                 Check(service.AuthSessionPath != secondaryClient.AuthSessionPath,
                     "different client folders receive independent encrypted login-session stores");
                 Check(service.State == secondaryClient.State &&
