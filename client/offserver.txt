@@ -12,7 +12,6 @@ name=ProjectDoorango
 
 
 
-account=75ebfdab503136099f0f1ea7bcfdc92e5d6da99585bacc2a48f8dffc4cd0e3af
 
 
 
@@ -27,3 +26,5 @@ account=75ebfdab503136099f0f1ea7bcfdc92e5d6da99585bacc2a48f8dffc4cd0e3af
 
 
 gateway=http://127.0.0.1:8190
+
+
