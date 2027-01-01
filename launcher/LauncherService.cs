@@ -338,8 +338,19 @@ public sealed class LauncherService : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(legacy, target, overwrite: false);
-            AtomicWrite(marker, "1");
+            string temporary = target + "." + Guid.NewGuid().ToString("N") + ".migration";
+            try
+            {
+                File.Copy(legacy, temporary, overwrite: false);
+                File.Move(temporary, target, overwrite: false);
+                AtomicWrite(marker, "1");
+            }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             log("Migrated the encrypted login session into this launcher instance.");
         }
         catch (IOException error)
