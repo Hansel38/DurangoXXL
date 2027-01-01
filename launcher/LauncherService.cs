@@ -96,6 +96,9 @@ public sealed class LauncherService : IDisposable
             throw new ArgumentException("A launcher executable path is required.", nameof(executablePath));
 
         string canonical = Path.GetFullPath(executablePath);
+        string? executableDirectory = Path.GetDirectoryName(canonical);
+        if (!string.IsNullOrWhiteSpace(executableDirectory))
+            canonical = Path.Combine(ResolveDirectoryPath(executableDirectory), Path.GetFileName(canonical));
         try
         {
             FileSystemInfo? target = new FileInfo(canonical).ResolveLinkTarget(returnFinalTarget: true);
@@ -359,15 +362,31 @@ public sealed class LauncherService : IDisposable
 
     private static string ResolveDirectoryPath(string path)
     {
-        try
+        string fullPath = Path.GetFullPath(path);
+        string? root = Path.GetPathRoot(fullPath);
+        if (string.IsNullOrWhiteSpace(root)) return fullPath;
+
+        // Resolve every existing path component, not only the final directory.
+        // A client can be reached through a junction in one of its parent folders;
+        // those aliases must get the same lock and state identity as the real path.
+        string current = Path.GetFullPath(root);
+        string relative = fullPath[root.Length..];
+        foreach (string part in relative.Split(
+                     [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                     StringSplitOptions.RemoveEmptyEntries))
         {
-            DirectoryInfo info = new(path);
-            FileSystemInfo? target = info.ResolveLinkTarget(returnFinalTarget: true);
-            if (target is DirectoryInfo directory) return Path.GetFullPath(directory.FullName);
+            current = Path.Combine(current, part);
+            try
+            {
+                if (!Directory.Exists(current)) continue;
+                FileSystemInfo? target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true);
+                if (target is DirectoryInfo directory)
+                    current = Path.GetFullPath(directory.FullName);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        return Path.GetFullPath(path);
+        return Path.GetFullPath(current);
     }
 
     private static string GetClientIdentity(string directory)
