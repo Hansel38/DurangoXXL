@@ -92,6 +92,38 @@ internal static class LauncherChecks
                 return Task.CompletedTask;
             }, "a second launcher cannot claim a client folder already in use");
 
+            string crossProcessClient = Path.Combine(root, "cross-process-client");
+            using (var lockOwner = new LauncherService(
+                       root, _ => { }, crossProcessClient, Path.Combine(root, "cross-process-owner")))
+            {
+                string host = Environment.ProcessPath ?? "dotnet";
+                var start = new ProcessStartInfo(host)
+                {
+                    WorkingDirectory = root,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
+                    start.ArgumentList.Add(typeof(LauncherChecks).Assembly.Location);
+                start.ArgumentList.Add("--client-lock-probe");
+                start.ArgumentList.Add(root);
+                start.ArgumentList.Add(crossProcessClient);
+                start.ArgumentList.Add(Path.Combine(root, "cross-process-contender"));
+                using var contender = Process.Start(start)
+                    ?? throw new Exception("Could not start the second launcher process for the client lock check.");
+                if (!contender.WaitForExit(15000))
+                {
+                    contender.Kill(entireProcessTree: true);
+                    throw new Exception("The second launcher process did not finish its client lock check.");
+                }
+                string output = contender.StandardOutput.ReadToEnd() + contender.StandardError.ReadToEnd();
+                Check(contender.ExitCode == 5,
+                    "independent launcher processes cannot concurrently claim the same physical client folder" +
+                    (string.IsNullOrWhiteSpace(output) ? "" : ": " + output));
+            }
+
             string externalClientDirectory = Path.Combine(
                 Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external-client");
             try
