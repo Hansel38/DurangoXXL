@@ -239,11 +239,19 @@ public sealed class LauncherService : IDisposable
         string resolvedServer = ResolveDirectoryPath(Server);
         string resolvedState = ResolveDirectoryPath(State);
         string clientStorage = Path.Combine(State, "clients");
+        string? clientParent = Directory.GetParent(Path.TrimEndingDirectorySeparator(resolvedPath))?.FullName;
+        if (string.IsNullOrWhiteSpace(clientParent))
+            throw new InvalidOperationException("Select a client folder below a drive or share root, not the drive/share root itself.");
+
+        string clientDiskStorage = Path.Combine(clientParent, ".ProjectDoorangoLauncher");
+        string clientIdentity = GetClientIdentity(resolvedPath);
+        string clientDiskState = Path.Combine(clientDiskStorage, LauncherIdentity, clientIdentity);
 
         if (string.Equals(resolvedPath, resolvedRoot, StringComparison.OrdinalIgnoreCase) ||
             IsSameOrInside(resolvedPath, Server) || IsSameOrInside(resolvedServer, resolvedPath) ||
             IsSameOrInside(resolvedState, resolvedPath) ||
             IsSameOrInside(resolvedPath, clientStorage) || IsSameOrInside(clientStorage, resolvedPath) ||
+            IsSameOrInside(clientDiskState, resolvedPath) || IsSameOrInside(resolvedPath, clientDiskState) ||
             IsSameOrInside(Root, resolvedPath))
             throw new InvalidOperationException(
                 "The client folder cannot contain the launcher executable, launcher state, server files, or the project root. Choose a separate game folder.");
