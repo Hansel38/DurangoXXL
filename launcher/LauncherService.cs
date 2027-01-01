@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
-using System.Reflection.Metadata;
-using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -16,7 +14,7 @@ public record RepositorySnapshot(string Commit, string Url, RepositoryFile[] Fil
     public long ClientSize => Files.Where(f => f.Path.StartsWith("game/", StringComparison.Ordinal)).Sum(f => f.Size);
 }
 public record TransferProgress(string Message, double Percent);
-public record Preferences(string Gateway = "http://127.0.0.1:8190", bool AutoStart = true);
+public record Preferences(string Gateway = "http://127.0.0.1:8190);
 public sealed record LauncherAccountIdentity(string AccountId, string Email);
 public sealed record LauncherAuthResult(LauncherAccountSession Session, LauncherAccountIdentity Identity);
 
@@ -25,7 +23,6 @@ public sealed class LauncherService : IDisposable
     public const string Repository = "Kappach1n0D3V/ProjectDoorango";
     readonly HttpClient http = new() { Timeout = Timeout.InfiniteTimeSpan };
     readonly Action<string> log;
-    Process? server;
     public string Root { get; }
     public string Game { get; private set; } = string.Empty;
     public string Server => Path.Combine(Root, "server");
@@ -47,8 +44,6 @@ public sealed class LauncherService : IDisposable
     }
     public bool GameInstalled => File.Exists(Path.Combine(Game, "DurangoV2.exe")) &&
         File.Exists(Path.Combine(Game, "UnityPlayer.dll")) && Directory.Exists(Path.Combine(Game, "DurangoV2_Data"));
-    public bool ServerInstalled => File.Exists(Path.Combine(Server, "DurangoServer.csproj"));
-    public bool OwnsServer => server is { HasExited: false };
     public bool GameRunning
     {
         get
@@ -181,12 +176,6 @@ public sealed class LauncherService : IDisposable
             uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.AbsolutePath != "/")
             throw new InvalidOperationException("Enter a server address such as http://127.0.0.1:8190, without a path or login details.");
         return uri;
-    }
-
-    public static bool CanStartLocal(string gateway)
-    {
-        var uri = ParseGateway(gateway);
-        return uri.IsLoopback && uri.Scheme == "http" && uri.Port != 8191 && uri.Host != "[::1]";
     }
 
     public void SavePreferences(Preferences prefs)
@@ -557,24 +546,6 @@ public sealed class LauncherService : IDisposable
         catch { if (previous) Directory.Move(backup, target); throw; }
     }
 
-    public async Task InstallServerAsync(IProgress<TransferProgress> progress, CancellationToken token, RepositorySnapshot? snapshot = null)
-    {
-        if (Directory.Exists(Server)) throw new InvalidOperationException("A server folder already exists. It is kept intact to protect local changes.");
-        string job = NewJob();
-        try
-        {
-            snapshot ??= await LatestSnapshotAsync(token);
-            string staged = await PreparePackageAsync(snapshot, "server", job, progress, token);
-            if (!File.Exists(Path.Combine(staged, "DurangoServer.csproj")) || !Directory.Exists(Path.Combine(staged, "data", "terrains")))
-                throw new IOException("The repository archive has no complete server package.");
-            token.ThrowIfCancellationRequested();
-            Directory.Move(staged, Server);
-            log("Server source and assets installed from ProjectDoorango @ " + snapshot.Revision);
-            progress.Report(new("Server files ready · runtime installs on first start", 100));
-        }
-        finally { DeleteJob(job); }
-    }
-
     async Task<string> PreparePackageAsync(RepositorySnapshot snapshot, string folder, string job,
         IProgress<TransferProgress> progress, CancellationToken token)
     {
@@ -644,134 +615,6 @@ public sealed class LauncherService : IDisposable
         catch (IOException) { log("Temporary download files remain in " + job); }
     }
 
-    async Task EnsureRuntimeAsync(CancellationToken token)
-    {
-        string runtime = Path.Combine(State, "server-runtime-v0.1.0");
-        if (File.Exists(Path.Combine(runtime, "DurangoServer.exe"))) return;
-        string job = NewJob();
-        try
-        {
-            var progress = new Progress<TransferProgress>(p => log(p.Message));
-            string zip = Path.Combine(job, "runtime.zip");
-            await DownloadAsync("https://github.com/" + Repository + "/releases/download/v0.1.0/ProjectDoorango-Server-win-x64.zip",
-                zip, 43674377, "cfcff814eaeb1baa49237cfbd4473890191869dd08187c382147655f36460207", progress, token);
-            string staged = Path.Combine(job, "runtime");
-            await ExtractAsync(zip, staged, progress, token);
-            if (!File.Exists(Path.Combine(staged, "DurangoServer.exe")) ||
-                !SupportsLauncherControl(Path.Combine(staged, "DurangoServer.dll")))
-                throw new InvalidDataException("Invalid server runtime package.");
-            token.ThrowIfCancellationRequested();
-            Directory.Move(staged, runtime);
-        }
-        finally { DeleteJob(job); }
-    }
-
-    public static string DotnetPath()
-    {
-        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
-        return File.Exists(path) ? path : "dotnet";
-    }
-
-    public async Task StartServerAsync(string gateway, CancellationToken token, int gamePort = 8191)
-    {
-        if (!CanStartLocal(gateway)) throw new InvalidOperationException("Local startup needs an HTTP localhost gateway; game port 8191 is reserved.");
-        if (await IsOnlineAsync(gateway, token)) { log("A server is already online. Connecting to it; this launcher will not stop it."); return; }
-        if (OwnsServer) throw new InvalidOperationException("The server process is already running. Check its activity log.");
-        if (!ServerInstalled) throw new InvalidOperationException("Download the server files from Downloads first.");
-        bool development = Directory.Exists(Path.Combine(Root, ".git"));
-        string assembly;
-        string executable;
-        if (!development)
-        {
-            await EnsureRuntimeAsync(token);
-            assembly = Path.Combine(State, "server-runtime-v0.1.0", "DurangoServer.dll");
-            executable = Path.Combine(State, "server-runtime-v0.1.0", "DurangoServer.exe");
-        }
-        else
-        {
-        log("Building the local server…");
-        var build = MakeProcess(DotnetPath(), Server, "build", "DurangoServer.csproj", "-c", "Release", "--nologo", "-v", "quiet");
-        using (build)
-        {
-            try { build.Start(); }
-            catch (System.ComponentModel.Win32Exception) { throw new InvalidOperationException("Install the .NET 9 SDK from Settings, then try again."); }
-            build.BeginOutputReadLine(); build.BeginErrorReadLine();
-            try { await build.WaitForExitAsync(token); }
-            catch (OperationCanceledException) { if (!build.HasExited) build.Kill(true); await build.WaitForExitAsync(); throw; }
-            if (build.ExitCode != 0) throw new InvalidOperationException("Server build failed. Check Activity; make sure the .NET 9 SDK is installed.");
-        }
-        assembly = Path.Combine(Server, "bin", "Release", "net9.0", "DurangoServer.dll");
-        executable = DotnetPath();
-        }
-        var address = ParseGateway(gateway);
-        if (!SupportsLauncherControl(assembly))
-            throw new InvalidOperationException("These server files predate graceful launcher control. Update the ProjectDoorango server before starting it here; the current local preview includes the required update.");
-        server?.Dispose();
-        string[] arguments = [
-            "--data", Path.Combine(Server, "data"), "--terrains", Path.Combine(Server, "data", "terrains"),
-            "--gateway-port", address.Port.ToString(), "--game-port", gamePort.ToString(), "--public-host", "127.0.0.1", "--url-prefix", $"http://127.0.0.1:{address.Port}/"];
-        server = MakeProcess(executable, Server, development ? [assembly, .. arguments] : arguments);
-        server.StartInfo.RedirectStandardInput = true;
-        server.Start(); server.BeginOutputReadLine(); server.BeginErrorReadLine();
-        log("Waiting for the server to become ready…");
-        try
-        {
-            for (int i = 0; i < 90; i++)
-            {
-                token.ThrowIfCancellationRequested();
-                if (server.HasExited) throw new InvalidOperationException("Server exited during startup. Check Activity for the cause.");
-                if (await IsOnlineAsync(gateway, token)) { log("Local server is ready."); return; }
-                await Task.Delay(1000, token);
-            }
-            throw new TimeoutException("Server is still starting. Check Activity and refresh status before playing.");
-        }
-        catch (OperationCanceledException) { await StopServerAsync(); throw; }
-    }
-
-    Process MakeProcess(string executable, string workingDirectory, params string[] arguments)
-    {
-        var start = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, UseShellExecute = false,
-            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
-        foreach (string arg in arguments) start.ArgumentList.Add(arg);
-        var process = new Process { StartInfo = start };
-        process.OutputDataReceived += (_, e) => { if (e.Data != null) log(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data != null) log(e.Data); };
-        return process;
-    }
-
-    public static bool SupportsLauncherControl(string assembly)
-    {
-        using var stream = File.OpenRead(assembly);
-        using var pe = new PEReader(stream);
-        var metadata = pe.GetMetadataReader();
-        foreach (var handle in metadata.TypeDefinitions)
-        {
-            var type = metadata.GetTypeDefinition(handle);
-            if (metadata.GetString(type.Namespace) != "DurangoServerNx" || metadata.GetString(type.Name) != "Program") continue;
-            foreach (var fieldHandle in type.GetFields())
-            {
-                var field = metadata.GetFieldDefinition(fieldHandle);
-                if (metadata.GetString(field.Name) != "LauncherControlProtocol" || field.GetDefaultValue().IsNil) continue;
-                var constant = metadata.GetConstant(field.GetDefaultValue());
-                return constant.TypeCode == ConstantTypeCode.Int32 && metadata.GetBlobReader(constant.Value).ReadInt32() == 1;
-            }
-        }
-        return false;
-    }
-
-    public async Task StopServerAsync()
-    {
-        if (!OwnsServer) { log("No server started by this launcher is running."); return; }
-        log("Saving the world and stopping the server…");
-        await server!.StandardInput.WriteLineAsync("stop");
-        await server.StandardInput.FlushAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        try { await server.WaitForExitAsync(timeout.Token); }
-        catch (OperationCanceledException) { throw new InvalidOperationException("The server did not finish saving within 30 seconds. It has not been force-stopped. Leave the launcher open and check Activity."); }
-        log("Server stopped.");
-    }
-
     public void LaunchGame()
     {
         if (!GameInstalled) throw new InvalidOperationException("Download the game client first.");
@@ -780,6 +623,6 @@ public sealed class LauncherService : IDisposable
         log("Game launched.");
     }
 
-    public void Dispose() { http.Dispose(); server?.Dispose(); }
+    public void Dispose() { http.Dispose(); }
 }
 

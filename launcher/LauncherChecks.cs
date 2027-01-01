@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 
@@ -51,7 +52,7 @@ internal static class LauncherChecks
 
             string config = "# keep comment\r\naccount=keep-this-key\r\nname=My world\r\ngateway=http://old:80\r\ngateway=http://duplicate:80\r\n";
             File.WriteAllText(Path.Combine(service.Game, "offserver.txt"), config);
-            service.SavePreferences(new("http://127.0.0.1:8190", true));
+            service.SavePreferences(new("http://127.0.0.1:8190"));
             string saved = File.ReadAllText(Path.Combine(service.Game, "offserver.txt"));
             Check(saved.Contains("account=keep-this-key") && saved.Contains("# keep comment") && saved.Contains("name=My world"), "gateway edits preserve account, comments and name");
             Check(saved.Split("gateway=").Length == 2, "duplicate gateway lines collapse to one");
@@ -361,17 +362,23 @@ internal static class LauncherChecks
             Check(File.ReadAllText(Path.Combine(service.Game, "offserver.txt")).Contains("account=keep-this-key"), "downloaded client config cannot replace the existing account");
             Check(Directory.GetFiles(Path.Combine(service.ClientState, "backups"), "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder");
             Check(!Directory.EnumerateFileSystemEntries(Path.Combine(service.State, "staging")).Any(), "successful installation cleans staging");
-            await service.InstallServerAsync(progress, CancellationToken.None, snapshot);
-            Check(service.ServerInstalled, "server installation reuses the client archive without another download");
-            Check(!Directory.Exists(Path.Combine(service.Server, "game")), "server install extracts only the server subtree");
+            Check(!Directory.Exists(service.Server), "client installation never installs server source");
+            Check(!Directory.Exists(Path.Combine(service.State, "server-runtime-v0.1.0")),
+                "client installation never downloads a server runtime");
             var corrupt = snapshot with { Files = repoFiles.Select(f => f.Path == "game/DurangoV2.exe" ? f with { Sha = new string('0', 40) } : f).ToArray() };
             await Reject(() => service.InstallClientAsync(corrupt, new(), progress, CancellationToken.None), "wrong Git blob hash blocks client replacement");
             Check(service.InstalledVersion() == revision && service.GameInstalled, "failed update retains installed version and game");
             Check(!File.Exists(Path.Combine(service.State, "downloads", revision + ".zip")), "failed Git verification removes the cached archive");
             Check(!await service.IsOnlineAsync("http://127.0.0.1:1"), "offline status returns cleanly");
-            await Reject(() => service.StartServerAsync("https://example.com", CancellationToken.None), "server start rejects remote gateway");
-            await service.StopServerAsync();
-            Check(true, "stop without an owned server is harmless");
+            string[] forbiddenServerMethods =
+            [
+                "InstallServerAsync", "EnsureRuntimeAsync", "StartServerAsync",
+                "StopServerAsync", "CanStartLocal", "SupportsLauncherControl"
+            ];
+            var launcherMethods = typeof(LauncherService).GetMethods(
+                BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            Check(!launcherMethods.Any(method => forbiddenServerMethods.Contains(method.Name, StringComparer.Ordinal)),
+                "launcher has no server install, runtime download, build, start or stop API");
             messages.Add($"RESULT: {messages.Count} checks passed");
             File.WriteAllLines(reportPath, messages);
             return 0;
@@ -390,52 +397,6 @@ internal static class LauncherChecks
         public void Report(TransferProgress value) { }
     }
 
-    public static async Task<int> ServerSmoke(string projectRoot, string reportPath)
-    {
-        string root = Path.Combine(Path.GetTempPath(), "DoorangoServerSmoke-" + Guid.NewGuid().ToString("N"));
-        var logs = new List<string>();
-        using var service = new LauncherService(root, s => { lock (logs) logs.Add(s); });
-        try
-        {
-            string source = Path.Combine(projectRoot, "server");
-            foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-            {
-                string relative = Path.GetRelativePath(source, file);
-                if (relative.Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj" or "AppData-nx" or "patches")) continue;
-                string target = Path.Combine(service.Server, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target);
-            }
-            static int Port()
-            {
-                var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
-                int port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop(); return port;
-            }
-            int gatewayPort = Port(), gamePort;
-            do { gamePort = Port(); } while (gatewayPort == gamePort);
-            string gateway = "http://127.0.0.1:" + gatewayPort;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            await service.StartServerAsync(gateway, timeout.Token, gamePort);
-            if (!service.OwnsServer || !await service.IsOnlineAsync(gateway)) throw new Exception("Readiness failed");
-            logs.Add("PASS real isolated server startup and readiness");
-            await service.StopServerAsync();
-            if (service.OwnsServer || await service.IsOnlineAsync(gateway)) throw new Exception("Server still running");
-            if (!logs.Any(s => s.Contains("launcher stop"))) throw new Exception("Graceful shutdown path was not reached");
-            logs.Add("PASS real server graceful stop and port release");
-            var latest = await service.LatestSnapshotAsync(timeout.Token);
-            if (latest.ClientSize <= 0 || latest.Files.Length < 2 || latest.Commit.Length != 40) throw new Exception("Invalid live repository snapshot");
-            logs.Add($"PASS live ProjectDoorango snapshot: {latest.Revision}, {latest.Files.Length} verified-file entries");
-            File.WriteAllLines(reportPath, logs);
-            return 0;
-        }
-        catch (Exception e) { lock (logs) logs.Add("FAIL " + e); File.WriteAllLines(reportPath, logs); return 1; }
-        finally
-        {
-            if (service.OwnsServer) await service.StopServerAsync();
-            Directory.Delete(root, true);
-        }
-    }
-
     public static async Task<int> DownloadSmoke(string projectRoot, string reportPath)
     {
         string root = Path.Combine(projectRoot, ".launcher", "download-check-" + Guid.NewGuid().ToString("N"));
@@ -452,9 +413,8 @@ internal static class LauncherChecks
             await service.InstallClientAsync(snapshot, new(), progress, timeout.Token);
             if (!service.GameInstalled || service.InstalledVersion() != snapshot.Commit) throw new Exception("Client installation did not complete");
             Log("PASS full live GitHub client archive downloaded, every client file verified, and installed in isolation");
-            await service.InstallServerAsync(progress, timeout.Token, snapshot);
-            if (!service.ServerInstalled) throw new Exception("Server installation did not complete");
-            Log("PASS server installed from the same cached archive with per-file verification");
+            if (Directory.Exists(service.Server)) throw new Exception("Client download unexpectedly installed server source");
+            Log("PASS only the client package is installed; server source is untouched");
             string cache = Path.Combine(projectRoot, ".launcher", "downloads");
             Directory.CreateDirectory(cache);
             File.Move(Path.Combine(service.State, "downloads", snapshot.Commit + ".zip"), Path.Combine(cache, snapshot.Commit + ".zip"), true);
