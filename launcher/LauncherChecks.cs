@@ -137,12 +137,16 @@ internal static class LauncherChecks
             string externalClientDirectory = Path.Combine(
                 Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external-client");
             string? externalClientDiskState = null;
+            string? externalClientLockPath = null;
             try
             {
                 using (var externalClient = new LauncherService(root, _ => { }, externalClientDirectory,
                            Path.Combine(root, "portable-instance-external")))
                 {
                     externalClientDiskState = externalClient.ClientDiskState;
+                    externalClientLockPath = Path.Combine(
+                        Path.GetDirectoryName(externalClientDirectory)!,
+                        ".ProjectDoorangoLauncher", "locks", externalClient.ClientIdentity + ".lock");
                     Check(Path.GetFullPath(externalClient.Game) == Path.GetFullPath(externalClientDirectory),
                         "launcher can target a client folder outside its own and project directories");
                 }
@@ -151,6 +155,8 @@ internal static class LauncherChecks
             {
                 if (externalClientDiskState != null && Directory.Exists(externalClientDiskState))
                     Directory.Delete(externalClientDiskState, true);
+                if (externalClientLockPath != null && File.Exists(externalClientLockPath))
+                    File.Delete(externalClientLockPath);
                 if (Directory.Exists(externalClientDirectory))
                     Directory.Delete(externalClientDirectory, true);
             }
