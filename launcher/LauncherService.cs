@@ -30,6 +30,7 @@ public sealed class LauncherService : IDisposable
     string? leasedClientIdentity;
 
     public string Root { get; }
+    public string? LauncherExecutablePath { get; }
     public string Game { get; private set; } = string.Empty;
     public string Server => Path.Combine(Root, "server");
     // Runtime state belongs to this launcher copy, never to the game folder or
@@ -225,9 +226,13 @@ public sealed class LauncherService : IDisposable
     }
 
     public LauncherService(
-        string root, Action<string> log, string? clientDirectory = null, string? instanceDirectory = null)
+        string root, Action<string> log, string? clientDirectory = null,
+        string? instanceDirectory = null, string? launcherExecutablePath = null)
     {
         Root = Path.GetFullPath(root);
+        LauncherExecutablePath = string.IsNullOrWhiteSpace(launcherExecutablePath)
+            ? null
+            : ResolveExecutablePath(launcherExecutablePath);
         legacyState = Path.Combine(Root, ".launcher");
         State = Path.GetFullPath(instanceDirectory ?? legacyState);
         this.log = log;
@@ -285,7 +290,11 @@ public sealed class LauncherService : IDisposable
             IsSameOrInside(clientDiskState, resolvedPath) || IsSameOrInside(resolvedPath, clientDiskState) ||
             IsSameOrInside(Root, resolvedPath))
             throw new InvalidOperationException(
-                "The client folder cannot contain the launcher executable, launcher state, server files, or the project root. Choose a separate game folder.");
+                "The client folder cannot contain launcher state, server files, or the project root. Choose a separate game folder.");
+
+        if (LauncherExecutablePath != null && IsSameOrInside(LauncherExecutablePath, resolvedPath))
+            throw new InvalidOperationException(
+                "The launcher EXE is inside this client folder. Move the launcher to a separate folder before selecting or updating this client.");
 
         if (File.Exists(fullPath))
             throw new InvalidOperationException("The selected client path is a file, not a folder.");
@@ -408,6 +417,22 @@ public sealed class LauncherService : IDisposable
         string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
         return string.Equals(candidate, root, StringComparison.OrdinalIgnoreCase) ||
             candidate.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResolveExecutablePath(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        string? directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(directory))
+            fullPath = Path.Combine(ResolveDirectoryPath(directory), Path.GetFileName(fullPath));
+        try
+        {
+            FileSystemInfo? target = new FileInfo(fullPath).ResolveLinkTarget(returnFinalTarget: true);
+            if (target is FileInfo file) fullPath = Path.GetFullPath(file.FullName);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return Path.GetFullPath(fullPath);
     }
 
     private static string ResolveDirectoryPath(string path)
