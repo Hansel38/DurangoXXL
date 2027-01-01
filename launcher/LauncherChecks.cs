@@ -154,38 +154,63 @@ internal static class LauncherChecks
                       Path.GetFullPath(reopenedB.Game) == Path.GetFullPath(selectedClientB),
                       "each launcher copy persists its selected client without overwriting another copy");
 
+            void CreateJunction(string alias, string target)
+            {
+                using var process = Process.Start(new ProcessStartInfo(
+                    "cmd.exe", $"/c mklink /J \"{alias}\" \"{target}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }) ?? throw new Exception("Could not start cmd.exe to create a junction.");
+                string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                    throw new Exception("Could not create a junction for the client-path regression check: " + output);
+            }
+
             string junctionTarget = Path.Combine(root, "junction-target");
             string junctionAlias = Path.Combine(root, "junction-alias");
             Directory.CreateDirectory(junctionTarget);
-            using (var createJunction = Process.Start(new ProcessStartInfo(
-                       "cmd.exe", $"/c mklink /J \"{junctionAlias}\" \"{junctionTarget}\"")
-                   {
-                       UseShellExecute = false,
-                       CreateNoWindow = true,
-                       RedirectStandardOutput = true,
-                       RedirectStandardError = true
-                   }) ?? throw new Exception("Could not start cmd.exe to create a junction."))
-            {
-                string output = createJunction.StandardOutput.ReadToEnd() + createJunction.StandardError.ReadToEnd();
-                createJunction.WaitForExit();
-                if (createJunction.ExitCode != 0)
-                    throw new Exception("Could not create a junction for the client-path regression check: " + output);
-            }
+            CreateJunction(junctionAlias, junctionTarget);
             using (var linkedClient = new LauncherService(
                        root, _ => { }, junctionAlias, Path.Combine(root, "junction-launcher")))
             {
                 Check(string.Equals(Path.GetFullPath(linkedClient.Game), Path.GetFullPath(junctionTarget),
                           StringComparison.OrdinalIgnoreCase),
                       "client junctions resolve to the physical folder before file operations");
+                Check(string.Equals(Path.GetPathRoot(linkedClient.StagingPath), Path.GetPathRoot(linkedClient.Game),
+                          StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(Path.GetPathRoot(linkedClient.BackupPath), Path.GetPathRoot(linkedClient.Game),
+                          StringComparison.OrdinalIgnoreCase),
+                      "junction client staging and backups remain on the physical target volume");
                 string stagedClient = Path.Combine(root, "junction-staged");
                 Directory.CreateDirectory(stagedClient);
                 File.WriteAllText(Path.Combine(stagedClient, "updated.txt"), "new client");
                 LauncherService.InstallDirectory(stagedClient, linkedClient.Game,
-                    Path.Combine(root, "junction-backups"));
+                    linkedClient.BackupPath);
                 Check(Directory.Exists(junctionAlias) &&
                       File.Exists(Path.Combine(junctionAlias, "updated.txt")) &&
                       File.Exists(Path.Combine(linkedClient.Game, "updated.txt")),
                       "client updates replace the physical junction target without detaching the alias");
+            }
+
+            string parentTarget = Path.Combine(root, "junction-parent-target");
+            string parentAlias = Path.Combine(root, "junction-parent-alias");
+            string nestedClient = Path.Combine(parentTarget, "nested-client");
+            Directory.CreateDirectory(nestedClient);
+            CreateJunction(parentAlias, parentTarget);
+            using (var realPath = new LauncherService(
+                       root, _ => { }, nestedClient, Path.Combine(root, "nested-real-launcher")))
+            {
+                string aliasPath = Path.Combine(parentAlias, "nested-client");
+                await Reject(() =>
+                {
+                    using var aliasPathService = new LauncherService(
+                        root, _ => { }, aliasPath, Path.Combine(root, "nested-alias-launcher"));
+                    return Task.CompletedTask;
+                }, "a client reached through a parent junction shares the physical folder lock");
             }
 
             string rememberedDefault = Path.Combine(root, "remembered-default-client");
