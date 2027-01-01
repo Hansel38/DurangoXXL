@@ -21,6 +21,17 @@ internal static class SelfTest
 
     public static int Run(int gatewayPort, int gamePort)
     {
+        // 0) Pastikan title-screen knock mengumumkan mode cluster yang sama dengan /entry.
+        string knockBody = HttpGet($"http://127.0.0.1:{gatewayPort}/knock?version=5.2.1&platform=windows");
+        var knockJson = Newtonsoft.Json.Linq.JObject.Parse(knockBody);
+        string knockClusterMode = (string)knockJson["cluster_mode"];
+        if (!string.Equals(knockClusterMode, Host.ClusterMode.ToString(), StringComparison.Ordinal))
+        {
+            Console.WriteLine($"[selftest] ❌ /knock cluster_mode='{knockClusterMode ?? "(missing)"}', expected '{Host.ClusterMode}'");
+            return 1;
+        }
+        Console.WriteLine($"[selftest] /knock cluster_mode={knockClusterMode} ✓");
+
         // 1) ขอ session ผ่าน /sessions (เหมือน client ตอนบูต)
         //
         // ⚠️ [6 ก.ย. 2026] ต้องส่ง account_id ด้วย — ตั้งแต่ระบบบัญชีเข้ามา (commit 524137e)
@@ -113,6 +124,13 @@ internal static class SelfTest
         }
         connection.Process();
         return done();
+    }
+
+    private static string HttpGet(string url)
+    {
+        using var response = System.Net.WebRequest.Create(url).GetResponse();
+        using var reader = new StreamReader(response.GetResponseStream());
+        return reader.ReadToEnd();
     }
 
     private static string HttpPost(string url, string form)
