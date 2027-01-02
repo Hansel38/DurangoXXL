@@ -385,6 +385,14 @@ public partial class Player
             return;
         }
 
+        if (!MayAccessArtifactWithEstateRights(
+                entityId, "ใช้เตาหรือกองไฟ",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, seq);
+            return;
+        }
+
         // อ้างชื่อเต็ม (Yaml.*) แทน using Yaml; เพราะเนมสเปซนั้นมีชื่อชนกับ Messages ได้ง่าย
         Yaml.MergedBlueprint blueprint = Yaml.BlueprintStore.GetBlueprint(artifact.EntityType);
         if (blueprint?.Components == null
