@@ -229,6 +229,57 @@ public class GameServer
     [CanBeNull]
     public PlayerContext GetPlayerContext(string entityId) => _playerContexts.Get(entityId);
 
+    /// <summary>Find the unique character that owns a personal-region id; ambiguous ids fail closed.</summary>
+    private PlayerContext ResolvePersonalRegionOwner(string regionId)
+    {
+        if (string.IsNullOrWhiteSpace(regionId)) return null;
+
+        PlayerContext owner = null;
+        foreach (PlayerContext candidate in _playerContexts.Values)
+        {
+            if (candidate == null ||
+                !string.Equals(candidate.PersonalRegionId, regionId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (owner != null &&
+                !string.Equals(owner.EntityId, candidate.EntityId, StringComparison.Ordinal))
+            {
+                Console.WriteLine($"[personal-island] ปฏิเสธ region id ซ้ำ '{regionId}'");
+                return null;
+            }
+            owner = candidate;
+        }
+        return owner;
+    }
+
+    /// <summary>Re-check saved personal-island admission on gameplay login/reconnect.</summary>
+    private bool CanEnterSavedPersonalRegion(PlayerContext visitor, out string error)
+    {
+        error = null;
+        string regionId = visitor?.RegionId;
+        if (string.IsNullOrWhiteSpace(regionId) ||
+            !regionId.StartsWith("personal_", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        PlayerContext owner = ResolvePersonalRegionOwner(regionId);
+        if (owner == null || string.IsNullOrWhiteSpace(owner.PersonalRegionTemplateId))
+        {
+            error = "เกาะส่วนตัวปลายทางไม่พร้อมใช้งาน";
+            return false;
+        }
+
+        if (string.Equals(owner.EntityId, visitor.EntityId, StringComparison.Ordinal))
+            return true;
+
+        if (!PersonalRegionAccessPolicy.CanEnter(owner, visitor, Social))
+        {
+            error = "เจ้าของเกาะไม่อนุญาตให้คุณเข้าเกาะนี้";
+            return false;
+        }
+
+        return true;
+    }
+
     private Player ResolveOnlinePlayer(string entityId)
     {
         if (string.IsNullOrEmpty(entityId)) return null;
@@ -385,6 +436,13 @@ public class GameServer
                 connection.Close();
                 return;
             }
+            if (!CanEnterSavedPersonalRegion(playerContext, out string personalRegionError))
+            {
+                Console.WriteLine($"[auth] ปฏิเสธการเข้าเกาะส่วนตัว {entityId}: {personalRegionError}");
+                connection.Send(new Abort { Text = personalRegionError }, header.Seq);
+                connection.Close();
+                return;
+            }
             _connectionDict[connection] = entityId;
             _pendingAuth.Remove(connection);      // ผ่านด่านแล้ว ไม่ต้องนับเวลาอีก
             SendWelcome(connection, entityId, playerContext.PlayerInfo.PlayerName, header.Seq);
@@ -407,12 +465,19 @@ public class GameServer
                     connection.Close();
                     return;
                 }
+                if (!CanEnterSavedPersonalRegion(playerContext, out string personalRegionError))
+                {
+                    Console.WriteLine($"[auth] ปฏิเสธการเข้าเกาะส่วนตัว {text}: {personalRegionError}");
+                    connection.Send(new Abort { Text = personalRegionError }, readyHeader.Seq);
+                    connection.Close();
+                    return;
+                }
                 connection.Send(default(OK), readyHeader.Seq);
                 bool flag = playerContext.EntityId == text;
                 World playerWorld = WorldOf(playerContext);
                 Player player = new(text, connection, playerWorld, playerContext, flag,
                     Clans, GetPlayerContext, SendClanMemberUpdate, _partyRegistry, ResolveOnlinePlayer,
-                    Social, PublishSocialUpdates, _chatService);
+                    Social, PublishSocialUpdates, _chatService, ResolvePersonalRegionOwner);
                 _playersByEntityId[text] = player;
                 player.Closed += delegate
                 {
