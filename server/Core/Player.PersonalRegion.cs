@@ -412,7 +412,9 @@ public partial class Player
             Send(new Abort { Text = "ไม่พบที่ดินหรือไม่ใช่ของตน" }, seq);
             return;
         }
-        rec.AccessForOthers = (int)msg.AccessRights.ForOthers;
+        rec.AccessForOthers = EstateAccessPolicy.NormalizeRights(msg.AccessRights.ForOthers);
+        rec.AccessForFriends = EstateAccessPolicy.NormalizeFriendRights(msg.AccessRights.ForFriends);
+        rec.AccessForClanMembers = EstateAccessPolicy.NormalizeClanRights(msg.AccessRights.ForClanMembers);
         _world.Save();
         Send(default(OK), seq);
         if (rec.Cells.Count > 0)
