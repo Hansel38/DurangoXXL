@@ -1979,6 +1979,12 @@ public partial class Player
 
     private void HandlePlantSeedMsg(PlantSeed msg)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ปลูกพืช",
+                Shared.Estate.AccessRights.UseFacility,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
+
         foreach (Item inventoryItem in _context.InventoryItems)
         {
             if (inventoryItem.Id != msg.SeedItemId) continue;
