@@ -292,10 +292,6 @@ public sealed class LauncherService : IDisposable
             throw new InvalidOperationException(
                 "The client folder cannot contain launcher state, server files, or the project root. Choose a separate game folder.");
 
-        if (LauncherExecutablePath != null && IsSameOrInside(LauncherExecutablePath, resolvedPath))
-            throw new InvalidOperationException(
-                "The launcher EXE is inside this client folder. Move the launcher to a separate folder before selecting or updating this client.");
-
         if (File.Exists(fullPath))
             throw new InvalidOperationException("The selected client path is a file, not a folder.");
 
@@ -306,16 +302,35 @@ public sealed class LauncherService : IDisposable
             ? Directory.EnumerateFileSystemEntries(fullPath).ToArray()
             : [];
         bool hasAnyContent = existingEntries.Length > 0;
-        bool hasOnlyLauncherConfig = existingEntries.Length == 1 &&
-            string.Equals(Path.GetFileName(existingEntries[0]), "offserver.txt", StringComparison.OrdinalIgnoreCase) &&
-            File.Exists(existingEntries[0]);
+
+        bool IsLauncherEntry(string entry)
+        {
+            if (LauncherExecutablePath == null) return false;
+            try
+            {
+                if (File.Exists(entry))
+                    return string.Equals(
+                        ResolveExecutablePath(entry), LauncherExecutablePath, StringComparison.OrdinalIgnoreCase);
+                if (Directory.Exists(entry))
+                    return IsSameOrInside(LauncherExecutablePath, ResolveDirectoryPath(entry));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return false;
+        }
+
+        bool hasOnlyLauncherArtifacts = existingEntries.All(entry =>
+            IsLauncherEntry(entry) ||
+            (File.Exists(entry) &&
+             string.Equals(Path.GetFileName(entry), "offserver.txt", StringComparison.OrdinalIgnoreCase)));
 
         // Saving a gateway or account identity before the first install creates
-        // offserver.txt in the empty destination. Treat that exact state as an
-        // uninstalled client; do not require the user to delete their settings.
-        if (hasAnyContent && !(hasExecutable && hasUnityPlayer && hasData) && !hasOnlyLauncherConfig)
+        // offserver.txt in the empty destination. A portable launcher may also
+        // intentionally live in that folder; allow it to open and use an existing
+        // client, but InstallClientAsync will block any whole-folder replacement.
+        if (hasAnyContent && !(hasExecutable && hasUnityPlayer && hasData) && !hasOnlyLauncherArtifacts)
             throw new InvalidOperationException(
-                "The selected folder is not a complete Durango client. Select a folder containing DurangoV2.exe, UnityPlayer.dll, and DurangoV2_Data, or an empty folder (optionally containing only offserver.txt).");
+                "The selected folder is not a complete Durango client. Select a folder containing DurangoV2.exe, UnityPlayer.dll, and DurangoV2_Data, or an empty folder optionally containing offserver.txt and this launcher.");
 
         string identity = GetClientIdentity(fullPath);
         if (IsGameRunningForClient(fullPath))
@@ -866,6 +881,10 @@ public sealed class LauncherService : IDisposable
 
     public async Task InstallClientAsync(RepositorySnapshot snapshot, Preferences prefs, IProgress<TransferProgress> progress, CancellationToken token)
     {
+        if (LauncherExecutablePath != null && IsSameOrInside(LauncherExecutablePath, Game))
+            throw new InvalidOperationException(
+                "The launcher EXE is inside this client folder. Move the launcher outside the client folder before installing or updating, because the update replaces the entire folder. Playing the already-installed client is still supported.");
+
         if (GameRunning) throw new InvalidOperationException("Close the game before installing client files.");
         string job = NewJob();
         try
