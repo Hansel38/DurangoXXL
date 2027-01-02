@@ -186,10 +186,11 @@ public partial class Player
     /// </summary>
     private void HandlePutInReinsToCageMsg(PutInReinsToCage msg, uint seq)
     {
-        // ด่านเจ้าของ — ไม่มี = ยัดของลงกรงคนอื่นได้ (เหตุผลเต็มที่ TryFindRein)
-        if (!MayTouchArtifact(msg.EntityId, "ใส่บังเหียนลงกรงฝึก"))
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ใส่บังเหียนลงกรงฝึก",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
         {
-            Send(new Abort { Text = "กรงนี้ไม่ใช่ของคุณ" }, seq);
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้กรงฝึกนี้" }, seq);
             return;
         }
         DomesticCage? cageOpt = _world.ArtifactManager.GetDomesticCage(msg.EntityId);
@@ -745,9 +746,11 @@ public partial class Player
     private bool TryFindRein(string entityId, string itemId, out DomesticationInfo info, out string error)
     {
         info = default;
-        if (!MayTouchArtifact(entityId, "ยุ่งกับกรงฝึก"))
+        if (!MayAccessArtifactWithEstateRights(
+                entityId, "ยุ่งกับกรงฝึก",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
         {
-            error = "กรงนี้ไม่ใช่ของคุณ";
+            error = "เจ้าของที่ดินไม่อนุญาตให้ใช้กรงฝึกนี้";
             return false;
         }
         DomesticCage? cage = _world.ArtifactManager.GetDomesticCage(entityId);
