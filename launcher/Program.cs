@@ -8,6 +8,29 @@ namespace ProjectDoorango;
 
 internal static class Program
 {
+    internal static string ResolveExecutablePath()
+    {
+        string? processPath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(processPath))
+            return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "ProjectDoorango.exe"));
+
+        string fullProcessPath = Path.GetFullPath(processPath);
+        if (!string.Equals(
+                Path.GetFileNameWithoutExtension(fullProcessPath), "dotnet",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            // Apphost and single-file launches report the actual launcher executable.
+            return fullProcessPath;
+        }
+
+        // When invoked as "dotnet ProjectDoorango.dll", ProcessPath points to
+        // dotnet.exe. The managed entry assembly is next to the application base.
+        string managedAssemblyPath = Path.Combine(AppContext.BaseDirectory, "ProjectDoorango.dll");
+        return File.Exists(managedAssemblyPath)
+            ? Path.GetFullPath(managedAssemblyPath)
+            : fullProcessPath;
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -26,10 +49,7 @@ internal static class Program
 
         if (args.Length == 2 && args[0] == "--self-test")
             return LauncherChecks.Run(args[1]).GetAwaiter().GetResult();
-        string executablePath = typeof(Program).Assembly.Location;
-        if (string.IsNullOrWhiteSpace(executablePath))
-            executablePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "ProjectDoorango.exe");
-        executablePath = Path.GetFullPath(executablePath);
+        string executablePath = ResolveExecutablePath();
         string executableDirectory = Path.GetDirectoryName(executablePath) ?? AppContext.BaseDirectory;
 
         // Only an actual ProjectDoorango checkout is treated as the project root.

@@ -59,6 +59,29 @@ jobs:
       - name: Build WPF launcher
         run: dotnet build .\launcher\ProjectDoorango.Launcher.csproj -c Release --no-restore
 
+      - name: Publish Windows x64 single-file launcher
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:RUNNER_TEMP "launcher-publish"
+          dotnet publish .\launcher\ProjectDoorango.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o $publishDir
+          if ($LASTEXITCODE -ne 0) { throw "Single-file launcher publish failed" }
+
+      - name: Run published single-file launcher regression checks
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:RUNNER_TEMP "launcher-publish"
+          $report = Join-Path $env:RUNNER_TEMP "launcher-published-checks.txt"
+          $publishedExe = Join-Path $publishDir "ProjectDoorango.exe"
+          $argumentLine = "--self-test `"$report`""
+          $testProcess = Start-Process -FilePath $publishedExe -ArgumentList $argumentLine -Wait -PassThru
+          if (-not (Test-Path $report)) {
+            throw "Published launcher self-test did not produce its report file (process exit code: $($testProcess.ExitCode))."
+          }
+          Get-Content $report
+          if ($testProcess.ExitCode -ne 0) {
+            throw "Published launcher regression checks failed with exit code $($testProcess.ExitCode)"
+          }
+
       - name: Run server regression checks
         run: dotnet run --project .\tests\RegressionChecks.csproj -c Release --no-build -- .\server\data
 
