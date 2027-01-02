@@ -145,14 +145,23 @@ public partial class Player
                 return;
             }
             Movement latest = msg.Movements[^1];
-            WorldPosition destination = latest.Path[^1].Position;
-            Point2 destinationTile = new Point2(
-                (int)Math.Floor(destination.x / 200f),
-                (int)Math.Floor(destination.y / 200f));
-            if (!CanAccessEstateAtTile(destinationTile, Shared.Estate.AccessRights.Enter))
+            Location[] path = latest.Path;
+            // Path[0] is the movement's starting position. Skip it so a player can
+            // walk out after access is revoked, but authorize every subsequent
+            // waypoint before broadcasting the movement to other clients.
+            int firstDestination = path.Length > 1 ? 1 : 0;
+            for (int i = firstDestination; i < path.Length; i++)
             {
-                Console.WriteLine($"[ที่ดิน] ปฏิเสธ {Short(EntityId)} เข้า cell " +
-                                  $"[{World.CellFromTile(destinationTile).x},{World.CellFromTile(destinationTile).y}] — ไม่มีสิทธิ์ Enter");
+                WorldPosition destination = path[i].Position;
+                Point2 destinationTile = new Point2(
+                    (int)Math.Floor(destination.x / 200f),
+                    (int)Math.Floor(destination.y / 200f));
+                if (CanAccessEstateAtTile(destinationTile, Shared.Estate.AccessRights.Enter))
+                    continue;
+
+                Point2 cell = World.CellFromTile(destinationTile);
+                Console.WriteLine($"[ที่ดิน] ปฏิเสธ {Short(EntityId)} ผ่าน cell " +
+                                  $"[{cell.x},{cell.y}] (waypoint {i}) — ไม่มีสิทธิ์ Enter");
                 return;
             }
 
