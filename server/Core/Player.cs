@@ -144,6 +144,18 @@ public partial class Player
                 Console.WriteLine($"[เดิน] ปฏิเสธก้อนผิดขนาดจาก {Short(EntityId)}");
                 return;
             }
+            Movement latest = msg.Movements[^1];
+            WorldPosition destination = latest.Path[^1].Position;
+            Point2 destinationTile = new Point2(
+                (int)Math.Floor(destination.x / 200f),
+                (int)Math.Floor(destination.y / 200f));
+            if (!CanAccessEstateAtTile(destinationTile, Shared.Estate.AccessRights.Enter))
+            {
+                Console.WriteLine($"[ที่ดิน] ปฏิเสธ {Short(EntityId)} เข้า cell " +
+                                  $"[{World.CellFromTile(destinationTile).x},{World.CellFromTile(destinationTile).y}] — ไม่มีสิทธิ์ Enter");
+                return;
+            }
+
             _world.BroadCast(msg);
             HandleMoveMsg(msg.Movements);
         });
@@ -1576,6 +1588,111 @@ public partial class Player
     /// ⚠️ ค่าตั้งต้นคือ **ไม่มีใครเป็นแอดมิน** ⇒ คำสั่ง cheat ปิดสนิท
     /// ไม่ตั้ง = ปลอดภัย · ตั้งผิด = แค่ใช้คำสั่งไม่ได้ ไม่ได้เปิดช่องให้ใคร
     /// </summary>
+    private bool CanAccessEstateRecord(
+        EstateRecord estate,
+        Shared.Estate.AccessRights required,
+        bool requireAny = false)
+    {
+        if (estate == null) return false;
+        if (string.Equals(estate.OwnerId, EntityId, StringComparison.Ordinal)) return true;
+
+        PlayerContext owner = _resolvePlayerContext?.Invoke(estate.OwnerId);
+        return EstateAccessPolicy.Allows(
+            estate, owner, _context, _socialRegistry, required, requireAny);
+    }
+
+    private bool CanAccessEstateAtTile(
+        Point2 tile,
+        Shared.Estate.AccessRights required,
+        bool requireAny = false)
+    {
+        Point2 cell = World.CellFromTile(tile);
+        if (!_world.TryGetEstateIdAtCell(cell, out string estateId)) return true;
+
+        EstateRecord estate = _world.GetEstate(estateId);
+        return CanAccessEstateRecord(estate, required, requireAny);
+    }
+
+    /// <summary>
+    /// Checks every claimed 4x4 estate cell touched by a placement footprint.
+    /// Unclaimed cells remain available; each claimed cell must authorize the action.
+    /// </summary>
+    private bool CanAccessEstateFootprint(
+        Point2 tile,
+        Point2 size,
+        Shared.Estate.AccessRights required)
+    {
+        int width = Math.Max(1, size.x);
+        int height = Math.Max(1, size.y);
+        Point2 first = World.CellFromTile(tile);
+        Point2 last = World.CellFromTile(new Point2(tile.x + width - 1, tile.y + height - 1));
+        var checkedEstates = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int cellX = first.x; cellX <= last.x; cellX++)
+        {
+            for (int cellY = first.y; cellY <= last.y; cellY++)
+            {
+                if (!_world.TryGetEstateIdAtCell(new Point2(cellX, cellY), out string estateId))
+                    continue;
+                if (!checkedEstates.Add(estateId)) continue;
+
+                EstateRecord estate = _world.GetEstate(estateId);
+                if (!CanAccessEstateRecord(estate, required))
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Authorization for estate-controlled object actions. The object's owner retains
+    /// normal control. For Give/Take/Destruct, a visitor grant only applies when the
+    /// object belongs to the land owner; it must not override another player's object ownership.
+    /// </summary>
+    private bool MayAccessArtifactWithEstateRights(
+        string artifactEntityId,
+        string what,
+        Shared.Estate.AccessRights required,
+        bool requireAny = false,
+        bool allowUnclaimed = false,
+        bool requireEstateOwnerOwnsArtifact = false)
+    {
+        AppearArtifact? found = _world.ArtifactManager.Get(artifactEntityId);
+        if (!found.HasValue)
+        {
+            Console.WriteLine($"[สิทธิ์ที่ดิน] {Short(EntityId)} {what}: ไม่พบสิ่งปลูกสร้าง {artifactEntityId}");
+            return false;
+        }
+
+        AppearArtifact artifact = found.Value;
+        int reach = ArtifactReachTiles + Math.Max(artifact.Size.x, artifact.Size.y);
+        if (!IsWithinTiles(artifact.Tile, reach))
+        {
+            Console.WriteLine($"[สิทธิ์ที่ดิน] {Short(EntityId)} {what} {artifactEntityId}: อยู่ไกลเกินไป");
+            return false;
+        }
+
+        string artifactOwnerId = _world.ArtifactManager.OwnerOf(artifactEntityId);
+        if (string.Equals(artifactOwnerId, EntityId, StringComparison.Ordinal))
+            return true;
+
+        Point2 cell = World.CellFromTile(artifact.Tile);
+        if (!_world.TryGetEstateIdAtCell(cell, out string estateId))
+            return allowUnclaimed;
+
+        EstateRecord estate = _world.GetEstate(estateId);
+        if (estate == null) return false;
+        if (requireEstateOwnerOwnsArtifact &&
+            !string.Equals(estate.OwnerId, artifactOwnerId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return CanAccessEstateRecord(estate, required, requireAny);
+    }
+
+    /// <summary>ผู้เล่นคนนี้เป็นผู้ดูแลไหม — รายชื่อจาก --admins หรือ DURANGO_ADMINS</summary>
     private bool IsAdmin => Admins.Contains(EntityId);
 
     /// <summary>รายชื่อ entity id ของผู้ดูแล — Program ตั้งให้ตอนบูต</summary>
