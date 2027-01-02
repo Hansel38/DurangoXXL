@@ -71,15 +71,15 @@ jobs:
         run: |
           $publishDir = Join-Path $env:RUNNER_TEMP "launcher-publish"
           $report = Join-Path $env:RUNNER_TEMP "launcher-published-checks.txt"
-          & (Join-Path $publishDir "ProjectDoorango.exe") --self-test $report
-          $testExitCode = $LASTEXITCODE
-          if (Test-Path $report) {
-            Get-Content $report
-          } else {
-            Write-Host "Published launcher self-test did not produce its report file."
+          $publishedExe = Join-Path $publishDir "ProjectDoorango.exe"
+          $argumentLine = "--self-test `"$report`""
+          $testProcess = Start-Process -FilePath $publishedExe -ArgumentList $argumentLine -Wait -PassThru
+          if (-not (Test-Path $report)) {
+            throw "Published launcher self-test did not produce its report file (process exit code: $($testProcess.ExitCode))."
           }
-          if ($testExitCode -ne 0) {
-            throw "Published launcher regression checks failed with exit code $testExitCode"
+          Get-Content $report
+          if ($testProcess.ExitCode -ne 0) {
+            throw "Published launcher regression checks failed with exit code $($testProcess.ExitCode)"
           }
 
       - name: Run server regression checks
