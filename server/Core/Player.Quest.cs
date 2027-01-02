@@ -173,10 +173,11 @@ public partial class Player
     /// <summary>
     /// สถานะเควสต่อผู้เล่น — จุดเดียวที่ GetQuests/GetQuestState ใช้ตัดสิน "ตอบอะไร"
     ///
-    /// ⚠️ **อยู่ในหน่วยความจำเท่านั้น — รีสตาร์ตเซิร์ฟแล้วสถานะกลับค่าตั้งต้น** (เหตุผลและ
-    /// แผน persist เดียวกับ PetStore ใน Core/Player.Animals.cs:1364-1375: ที่ถูกต้องคือ
-    /// Core/PlayerContext.cs ซึ่งงานนี้ห้ามแก้) — ตอนนี้ store ว่างเสมอ ⇒ ทุกเควสตอบตาม
-    /// ค่า default ข้างล่าง ซึ่งตรงกับพฤติกรรมเดิม 100%
+    /// Dictionary นี้อยู่ในหน่วยความจำขณะโปรเซสรัน แต่ Player.QuestEngine.HydrateQuests()
+    /// โหลดแถวจาก _context.Quests และ FlushQuestSave() สะท้อน snapshot กลับไปยัง
+    /// PlayerContext เมื่อ context เปลี่ยนแปลง การเขียนลงไฟล์ยังใช้ save path เดิมของ
+    /// PlayerContext; จึงไม่ใช่ store ที่หายไปเมื่อ connection ปิดอย่างเดียว
+    /// แถวที่ไม่มีใน store จะยังใช้ fallback จาก QuestCatalog / IsStoryQuest ด้านล่าง
     ///
     /// ไม่ต้องล็อกเธรด เพราะ handler ทั้งหมดถูกเรียกจาก main loop เส้นเดียว
     /// (Program.cs → host.Process() → … → Connection.Process — หลักการเดียวกับ PetStore)
