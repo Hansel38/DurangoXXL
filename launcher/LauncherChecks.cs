@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -31,6 +32,15 @@ internal static class LauncherChecks
         var progress = new InlineProgress();
         try
         {
+            string launcherCopyA = Path.Combine(root, "portable-a", "ProjectDoorango.exe");
+            string launcherCopyB = Path.Combine(root, "portable-b", "ProjectDoorango.exe");
+            Check(LauncherService.GetLauncherInstanceDirectory(launcherCopyA) !=
+                  LauncherService.GetLauncherInstanceDirectory(launcherCopyB),
+                  "separate launcher executable locations receive independent AppData roots");
+            Check(LauncherService.GetLauncherInstanceDirectory(launcherCopyA) ==
+                  LauncherService.GetLauncherInstanceDirectory(launcherCopyA),
+                  "a launcher keeps a stable AppData root when it remains in the same location");
+
             using var service = new LauncherService(root, _ => { });
             Directory.CreateDirectory(service.Game);
 
@@ -49,8 +59,16 @@ internal static class LauncherChecks
                     "different client folders receive independent download caches");
                 Check(service.StagingPath != secondaryClient.StagingPath,
                     "different client folders receive independent staging folders");
+                Check(string.Equals(Path.GetPathRoot(service.StagingPath), Path.GetPathRoot(service.Game),
+                          StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(Path.GetPathRoot(service.BackupPath), Path.GetPathRoot(service.Game),
+                          StringComparison.OrdinalIgnoreCase),
+                      "staging and backups are placed on the same volume as the selected client");
                 Check(service.AuthSessionPath != secondaryClient.AuthSessionPath,
                     "different client folders receive independent encrypted login-session stores");
+                Check(service.State == secondaryClient.State &&
+                      service.ClientState != secondaryClient.ClientState,
+                    "one launcher keeps isolated per-client state below its private instance root");
                 Check(service.IsGameExecutableForSelectedClient(Path.Combine(service.Game, "DurangoV2.exe")),
                     "launcher recognizes a game process from its own client folder");
                 Check(!secondaryClient.IsGameExecutableForSelectedClient(Path.Combine(service.Game, "DurangoV2.exe")),
@@ -67,6 +85,236 @@ internal static class LauncherChecks
                     return Task.CompletedTask;
                 }, "client folder selector rejects the server directory");
             }
+
+            await Reject(() =>
+            {
+                using var duplicate = new LauncherService(root, _ => { });
+                return Task.CompletedTask;
+            }, "a second launcher cannot claim a client folder already in use");
+
+            string partialClient = Path.Combine(root, "client-partial");
+            Directory.CreateDirectory(partialClient);
+            File.WriteAllText(Path.Combine(partialClient, "unrelated.txt"), "not a game client");
+            await Reject(() =>
+            {
+                using var invalidClient = new LauncherService(
+                    root, _ => { }, partialClient, Path.Combine(root, "partial-client-launcher"));
+                return Task.CompletedTask;
+            }, "client selector still rejects incomplete folders containing unrelated files");
+
+            string launcherInsideClient = Path.Combine(root, "launcher-inside-client");
+            Directory.CreateDirectory(launcherInsideClient);
+            string launcherExeInsideClient = Path.Combine(launcherInsideClient, "ProjectDoorango.exe");
+            File.WriteAllText(launcherExeInsideClient, "test launcher");
+            using (var portableLauncher = new LauncherService(
+                       root, _ => { }, launcherInsideClient, Path.Combine(root, "launcher-inside-client-state"),
+                       launcherExeInsideClient))
+            {
+                Check(Path.GetFullPath(portableLauncher.Game) == Path.GetFullPath(launcherInsideClient),
+                    "launcher can select a client folder that also contains the launcher EXE");
+                Check(!portableLauncher.GameInstalled,
+                    "a launcher inside a new client folder does not make it look like a game installation");
+                portableLauncher.SavePreferences(new Preferences("https://portable.example"));
+                Check(File.Exists(Path.Combine(launcherInsideClient, "offserver.txt")) &&
+                      portableLauncher.LoadPreferences().Gateway == "https://portable.example",
+                      "launcher inside client can save its own connection settings");
+
+                await Reject(
+                    () => portableLauncher.InstallClientAsync(
+                        null!, new Preferences("https://portable.example"), progress, CancellationToken.None),
+                    "whole-folder installation is blocked when the running launcher EXE is inside the client");
+            }
+
+            string installedClientWithLauncher = Path.Combine(root, "installed-client-with-launcher");
+            Directory.CreateDirectory(Path.Combine(installedClientWithLauncher, "DurangoV2_Data"));
+            File.WriteAllText(Path.Combine(installedClientWithLauncher, "DurangoV2.exe"), "game executable");
+            File.WriteAllText(Path.Combine(installedClientWithLauncher, "UnityPlayer.dll"), "unity player");
+            string installedLauncherExe = Path.Combine(installedClientWithLauncher, "ProjectDoorango.exe");
+            File.WriteAllText(installedLauncherExe, "test launcher");
+            using (var installedLauncher = new LauncherService(
+                       root, _ => { }, installedClientWithLauncher,
+                       Path.Combine(root, "installed-client-with-launcher-state"), installedLauncherExe))
+            {
+                Check(installedLauncher.GameInstalled,
+                    "launcher inside an existing client can open and use the installed game");
+                installedLauncher.SavePreferences(new Preferences("https://installed.example"));
+                Check(installedLauncher.LoadPreferences().Gateway == "https://installed.example",
+                    "launcher inside an existing client can update connection preferences");
+            }
+
+            string crossProcessClient = Path.Combine(root, "cross-process-client");
+            using (var lockOwner = new LauncherService(
+                       root, _ => { }, crossProcessClient, Path.Combine(root, "cross-process-owner")))
+            {
+                string host = Environment.ProcessPath ?? "dotnet";
+                var start = new ProcessStartInfo(host)
+                {
+                    WorkingDirectory = root,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
+                    start.ArgumentList.Add(typeof(LauncherChecks).Assembly.Location);
+                start.ArgumentList.Add("--client-lock-probe");
+                start.ArgumentList.Add(root);
+                start.ArgumentList.Add(crossProcessClient);
+                start.ArgumentList.Add(Path.Combine(root, "cross-process-contender"));
+                using var contender = Process.Start(start)
+                    ?? throw new Exception("Could not start the second launcher process for the client lock check.");
+                if (!contender.WaitForExit(15000))
+                {
+                    contender.Kill(entireProcessTree: true);
+                    throw new Exception("The second launcher process did not finish its client lock check.");
+                }
+                string output = contender.StandardOutput.ReadToEnd() + contender.StandardError.ReadToEnd();
+                Check(contender.ExitCode == 5,
+                    "independent launcher processes cannot concurrently claim the same physical client folder" +
+                    (string.IsNullOrWhiteSpace(output) ? "" : ": " + output));
+            }
+
+            string externalClientDirectory = Path.Combine(
+                Path.GetDirectoryName(root)!, Path.GetFileName(root) + "-external-client");
+            string? externalClientDiskState = null;
+            string? externalClientLockPath = null;
+            try
+            {
+                using (var externalClient = new LauncherService(root, _ => { }, externalClientDirectory,
+                           Path.Combine(root, "portable-instance-external")))
+                {
+                    externalClientDiskState = externalClient.ClientDiskState;
+                    externalClientLockPath = Path.Combine(
+                        Path.GetDirectoryName(externalClientDirectory)!,
+                        ".ProjectDoorangoLauncher", "locks", externalClient.ClientIdentity + ".lock");
+                    Check(Path.GetFullPath(externalClient.Game) == Path.GetFullPath(externalClientDirectory),
+                        "launcher can target a client folder outside its own and project directories");
+                }
+            }
+            finally
+            {
+                if (externalClientDiskState != null && Directory.Exists(externalClientDiskState))
+                    Directory.Delete(externalClientDiskState, true);
+                if (externalClientLockPath != null && File.Exists(externalClientLockPath))
+                    File.Delete(externalClientLockPath);
+                if (Directory.Exists(externalClientDirectory))
+                    Directory.Delete(externalClientDirectory, true);
+            }
+
+            string isolatedClientDirectory = Path.Combine(root, "client-isolated");
+            string instanceOne = Path.Combine(root, "launcher-instance-one");
+            string instanceTwo = Path.Combine(root, "launcher-instance-two");
+            string firstSessionPath;
+            using (var firstInstance = new LauncherService(root, _ => { }, isolatedClientDirectory, instanceOne))
+            {
+                firstSessionPath = firstInstance.AuthSessionPath;
+                await Reject(() =>
+                {
+                    using var duplicateCopy = new LauncherService(root, _ => { }, isolatedClientDirectory, instanceTwo);
+                    return Task.CompletedTask;
+                }, "different launcher copies cannot concurrently claim the same physical client folder");
+            }
+            using (var secondInstance = new LauncherService(root, _ => { }, isolatedClientDirectory, instanceTwo))
+            {
+                Check(secondInstance.AuthSessionPath != firstSessionPath &&
+                      secondInstance.ClientState != Path.Combine(instanceOne, "clients", secondInstance.ClientIdentity),
+                      "different launcher copies receive independent client state and login sessions");
+            }
+
+            string parallelStateA = Path.Combine(root, "parallel-launcher-a");
+            string parallelStateB = Path.Combine(root, "parallel-launcher-b");
+            string selectedClientA = Path.Combine(root, "parallel-selected-a");
+            string selectedClientB = Path.Combine(root, "parallel-selected-b");
+            using (var firstClientCopy = new LauncherService(
+                       root, _ => { }, Path.Combine(root, "parallel-client-a"), parallelStateA))
+            using (var secondClientCopy = new LauncherService(
+                       root, _ => { }, Path.Combine(root, "parallel-client-b"), parallelStateB))
+            {
+                firstClientCopy.SetClientDirectory(selectedClientA);
+                secondClientCopy.SetClientDirectory(selectedClientB);
+                firstClientCopy.SavePreferences(new("https://first.example"));
+                secondClientCopy.SavePreferences(new("https://second.example"));
+                Check(firstClientCopy.LoadPreferences().Gateway == "https://first.example" &&
+                      secondClientCopy.LoadPreferences().Gateway == "https://second.example",
+                      "two launcher copies can stay open with different clients and independent preferences");
+                Check(firstClientCopy.AuthSessionPath != secondClientCopy.AuthSessionPath &&
+                      firstClientCopy.LogPath != secondClientCopy.LogPath &&
+                      firstClientCopy.DownloadCachePath != secondClientCopy.DownloadCachePath,
+                      "parallel launcher copies do not share sessions, logs, or downloads");
+            }
+            using (var reopenedA = new LauncherService(root, _ => { }, null, parallelStateA))
+            using (var reopenedB = new LauncherService(root, _ => { }, null, parallelStateB))
+                Check(Path.GetFullPath(reopenedA.Game) == Path.GetFullPath(selectedClientA) &&
+                      Path.GetFullPath(reopenedB.Game) == Path.GetFullPath(selectedClientB),
+                      "each launcher copy persists its selected client without overwriting another copy");
+
+            void CreateJunction(string alias, string target)
+            {
+                using var process = Process.Start(new ProcessStartInfo(
+                    "cmd.exe", $"/c mklink /J \"{alias}\" \"{target}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }) ?? throw new Exception("Could not start cmd.exe to create a junction.");
+                string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                    throw new Exception("Could not create a junction for the client-path regression check: " + output);
+            }
+
+            string junctionTarget = Path.Combine(root, "junction-target");
+            string junctionAlias = Path.Combine(root, "junction-alias");
+            Directory.CreateDirectory(junctionTarget);
+            CreateJunction(junctionAlias, junctionTarget);
+            using (var linkedClient = new LauncherService(
+                       root, _ => { }, junctionAlias, Path.Combine(root, "junction-launcher")))
+            {
+                Check(string.Equals(Path.GetFullPath(linkedClient.Game), Path.GetFullPath(junctionTarget),
+                          StringComparison.OrdinalIgnoreCase),
+                      "client junctions resolve to the physical folder before file operations");
+                Check(string.Equals(Path.GetPathRoot(linkedClient.StagingPath), Path.GetPathRoot(linkedClient.Game),
+                          StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(Path.GetPathRoot(linkedClient.BackupPath), Path.GetPathRoot(linkedClient.Game),
+                          StringComparison.OrdinalIgnoreCase),
+                      "junction client staging and backups remain on the physical target volume");
+                string stagedClient = Path.Combine(root, "junction-staged");
+                Directory.CreateDirectory(stagedClient);
+                File.WriteAllText(Path.Combine(stagedClient, "updated.txt"), "new client");
+                LauncherService.InstallDirectory(stagedClient, linkedClient.Game,
+                    linkedClient.BackupPath);
+                Check(Directory.Exists(junctionAlias) &&
+                      File.Exists(Path.Combine(junctionAlias, "updated.txt")) &&
+                      File.Exists(Path.Combine(linkedClient.Game, "updated.txt")),
+                      "client updates replace the physical junction target without detaching the alias");
+            }
+
+            string parentTarget = Path.Combine(root, "junction-parent-target");
+            string parentAlias = Path.Combine(root, "junction-parent-alias");
+            string nestedClient = Path.Combine(parentTarget, "nested-client");
+            Directory.CreateDirectory(nestedClient);
+            CreateJunction(parentAlias, parentTarget);
+            using (var realPath = new LauncherService(
+                       root, _ => { }, nestedClient, Path.Combine(root, "nested-real-launcher")))
+            {
+                string aliasPath = Path.Combine(parentAlias, "nested-client");
+                await Reject(() =>
+                {
+                    using var aliasPathService = new LauncherService(
+                        root, _ => { }, aliasPath, Path.Combine(root, "nested-alias-launcher"));
+                    return Task.CompletedTask;
+                }, "a client reached through a parent junction shares the physical folder lock");
+            }
+
+            string rememberedDefault = Path.Combine(root, "remembered-default-client");
+            string rememberedClient = Path.Combine(root, "remembered-client");
+            string rememberedInstance = Path.Combine(root, "remembered-launcher");
+            using (var remembered = new LauncherService(root, _ => { }, rememberedDefault, rememberedInstance))
+                remembered.SetClientDirectory(rememberedClient);
+            using (var reopened = new LauncherService(root, _ => { }, null, rememberedInstance))
+                Check(Path.GetFullPath(reopened.Game) == Path.GetFullPath(rememberedClient),
+                    "each launcher copy remembers its own selected client folder");
 
             string config = "# keep comment\r\naccount=keep-this-key\r\nname=My world\r\ngateway=http://old:80\r\ngateway=http://duplicate:80\r\n";
             File.WriteAllText(Path.Combine(service.Game, "offserver.txt"), config);
@@ -381,7 +629,7 @@ internal static class LauncherChecks
             await ServeFixture(clientBytes, url => service.InstallClientAsync(snapshot with { Url = url }, new(), progress, CancellationToken.None));
             Check(service.GameInstalled && service.InstalledVersion() == revision, "complete repository download, verify, extract and install flow");
             Check(File.ReadAllText(Path.Combine(service.Game, "offserver.txt")).Contains("account=keep-this-key"), "downloaded client config cannot replace the existing account");
-            Check(Directory.GetFiles(Path.Combine(service.ClientState, "backups"), "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder");
+            Check(Directory.GetFiles(service.BackupPath, "offserver.txt", SearchOption.AllDirectories).Length == 1, "full client installation preserves previous folder in the target-volume backup directory");
             Check(!Directory.EnumerateFileSystemEntries(service.StagingPath).Any(), "successful installation cleans staging");
             Check(!Directory.Exists(service.Server), "client installation never installs server source");
             Check(!Directory.Exists(Path.Combine(service.State, "server-runtime-v0.1.0")),
@@ -410,7 +658,23 @@ internal static class LauncherChecks
             File.WriteAllLines(reportPath, messages);
             return 1;
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            // Recursive deletion of a Windows junction may follow or reject the
+            // reparse point. Remove only the link entries first; their targets
+            // remain ordinary test directories and are deleted with the root.
+            foreach (string junction in new[]
+                     {
+                         Path.Combine(root, "junction-alias"),
+                         Path.Combine(root, "junction-parent-alias")
+                     })
+            {
+                if (Directory.Exists(junction))
+                    Directory.Delete(junction, recursive: false);
+            }
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     sealed class InlineProgress : IProgress<TransferProgress>

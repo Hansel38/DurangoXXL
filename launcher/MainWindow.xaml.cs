@@ -23,11 +23,13 @@ public partial class MainWindow : Window
     bool busy, refreshing, closing, allowClose;
     readonly bool preview;
 
-    public MainWindow(string root, bool preview = false, string? clientDirectory = null)
+    public MainWindow(
+        string root, bool preview = false, string? clientDirectory = null,
+        string? instanceDirectory = null, string? launcherExecutablePath = null)
     {
         InitializeComponent();
         this.preview = preview;
-        service = new LauncherService(root, Log, clientDirectory);
+        service = new LauncherService(root, Log, clientDirectory, instanceDirectory, launcherExecutablePath);
         authSessions = new LauncherAuthSessionStore(service.AuthSessionPath);
         prefs = service.LoadPreferences();
         ServerAddressInput.Text = prefs.Gateway;
