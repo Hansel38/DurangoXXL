@@ -432,6 +432,12 @@ public partial class Player
     /// </summary>
     private void BeginTravelWarp(Point2 tile, uint seq, string what, TeleportType type)
     {
+        if (!CanAccessEstateAtTile(tile, Shared.Estate.AccessRights.Enter))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้เข้าไปยังจุดหมายนี้" }, seq);
+            return;
+        }
+
         float duration = Math.Max(0f, WarpTuning.WarpTime);
 
         // ⚠️ Timer ต้องเป็นคำตอบแรกและตัวเดียวที่ seq นี้ (กับดัก ① ที่ Player.Warp.cs:38-42)
@@ -476,6 +482,13 @@ public partial class Player
     /// </summary>
     private void FinishTravelWarp(Point2 tile, TeleportType type)
     {
+        // Re-check at completion too, so a permission revocation during the timer takes effect.
+        if (!CanAccessEstateAtTile(tile, Shared.Estate.AccessRights.Enter))
+        {
+            Console.WriteLine($"[เดินทาง] ปฏิเสธ {Short(EntityId)}: สิทธิ์เข้าเขตถูกเพิกถอนระหว่างวาร์ป");
+            return;
+        }
+
         Movement[] movements = _context.AppearPlayer.Move.Movements;
         if (movements != null && movements.Length > 0 &&
             movements[0].Path != null && movements[0].Path.Length > 0)
