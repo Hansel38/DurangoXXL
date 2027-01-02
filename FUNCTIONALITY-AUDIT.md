@@ -69,3 +69,33 @@ This is an initial audit, not a claim that every remaining feature has been iden
 Animation extraction is reproducible with `uv run --with UnityPy python tools/extract-animal-runs.py --write`. The extractor verifies each selected framework pointer references an actual `AnimationClip` with the exact expected name. It records bundle names, movement sets, mappings and unresolved entries in `animal-framework-audit.json`. It does not edit client bundles. Visual playback in the game remains untested.
 
 Upstream references: [server](https://github.com/ShuuuuShi/Durango-CustomServer), [client releases](https://github.com/ShuuuuShi/Durango-OffServer-Client).
+
+## Tutorial and story departure audit — 2 January 2027
+
+### Confirmed protocol behavior
+
+- The installed client uses local guide-progress save methods such as `LoadGuideProgress` and `DoSaveGuideProgress`. This audit did not find a client network call path for the server-side `GuideProgress` message (TypeCode 702). Do not add a server handler for it unless a real client send path is established.
+- The server already registers fail-closed handlers for `ParticipateTutorialBoat` (2303), `PutMaterialsIntoTutorialBoat` (2304), and `DepartTutorial` (2306). The first two reject without mutating inventory; the last rejects departure while the route is unavailable.
+- Do not send `DepartTutorialReady` (2305) yet. The client starts its departure fade and then sends `DepartTutorialFor` (2307); the server has no handler for that request today. Sending 2305 before the destination transfer path exists can strand the client behind the black-screen transition.
+
+### Missing destination data
+
+- `region_templates.json` contains active level-1 template `i01ancora180107` (role 1, Ancora).
+- Neither this repository nor the inspected upstream server contains a matching `i01ancora180107.zip` in `server/data/terrains`. Both currently contain the same 18 terrain archives.
+- `RegionCatalog.LoadRegions()` discovers regions by enumerating terrain ZIP files, loading each terrain, and resolving its `region_template`. The metadata entry alone therefore does not create a travelable region. `HandleTravelMsg()` rejects unknown non-personal region IDs.
+- The absence is not unique to this fork: the inspected upstream `SoloCode228/Durango-CustomServer` terrain directory also has no Ancora archive.
+
+### Story data already available
+
+- `mainstory_start` asks the player to reach level 20.
+- `mainstory_chapter1_1` asks the player to speak with K on their Personal Island.
+- `mainstory_chapter1_2` asks the player to travel to a level-18 tropical unstable region. The existing `ri18tp01.zip` has story tag `epic_01_01`.
+- These are client-facing quest definitions, not a server progression engine. Story quest state currently falls back to `Finished` when no server-owned quest row exists; changing that default alone would expose incomplete objectives and NPC interactions.
+
+### Safe implementation order
+
+1. Obtain and verify the authoritative Ancora terrain archive, or define a different supported starting-world design. Do not synthesize a map from template metadata.
+2. Register and load the destination world, including its template mapping and spawn/entry data.
+3. Implement one complete departure route: boat/session state or another verified client-compatible path, `DepartTutorialFor` handling, persisted destination, and reconnect.
+4. Add story quest state and persistence only alongside real objective sources (level changes, NPC interaction, exploration, hunting, rescue, and item discovery).
+5. Validate the entire fresh-character flow with two clients before enabling story quest states that currently default to Finished.
