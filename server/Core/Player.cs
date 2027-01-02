@@ -1937,11 +1937,16 @@ public partial class Player
 
     private void HandleGetAddOnsMsg(GetAddOns msg, uint seq)
     {
+        // Add-on management is an owner/creative interaction. Do not trust the
+        // client's menu visibility as authorization for a directly forged packet.
+        if (!MayTouchArtifact(msg.EntityId, "ดูส่วนประกอบเสริม")) return;
         Send(_world.ArtifactManager.GetAddons(msg.EntityId), seq);
     }
 
     private void HandlePlaceAddOnsMsg(PlaceAddOns msg, uint seq)
     {
+        if (!MayTouchArtifact(msg.EntityId, "ติดตั้งส่วนประกอบเสริม")) return;
+
         var dictionary = new Dictionary<int, Item>();
         AddOns addons = _world.ArtifactManager.GetAddons(msg.EntityId);
         foreach (var pair in msg.AddOnPlacements)
@@ -2005,17 +2010,27 @@ public partial class Player
 
     private void HandleChargeEffectMsg(ChargeEffect msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เติมเอฟเฟกต์สิ่งปลูกสร้าง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, seq);
+            return;
+        }
         _world.ArtifactManager.ChargeEffect(msg.EntityId);
         Send(default(OK), seq);
     }
 
     private void HandleScribbleMsg(Scribble msg)
     {
+        // The live interaction is owner-only; client-side menu filtering is not a security boundary.
+        if (!MayTouchArtifact(msg.EntityId, "เขียนป้ายหรือกระดาน")) return;
         _world.ArtifactManager.Scribble(msg);
     }
 
     private void HandleChangeDecorationMsg(Messages.Display msg)
     {
+        if (!MayTouchArtifact(msg.EntityId, "เปลี่ยนของตกแต่ง")) return;
         _world.ArtifactManager.ChangeDecoration(msg.EntityId);
     }
 
