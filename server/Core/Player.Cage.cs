@@ -146,6 +146,13 @@ public partial class Player
     /// </summary>
     private void HandlePutInCageMsg(PutInCage msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ใส่สัตว์เข้าโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
         GrowCage? found = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (!found.HasValue)
         {
@@ -217,6 +224,13 @@ public partial class Player
     /// </summary>
     private void HandleTakeOutFromCageMsg(TakeOutFromCage msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เอาสัตว์ออกจากโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
         GrowCage? found = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (!found.HasValue)
         {
@@ -301,6 +315,13 @@ public partial class Player
     /// </summary>
     private void HandleFeedInCageMsg(FeedInCage msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ให้อาหารสัตว์ในโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
         GrowCage? found = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (!found.HasValue)
         {
@@ -418,6 +439,13 @@ public partial class Player
     /// </summary>
     private void HandleStartPetTaskMsg(StartPetTask msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เริ่มงานสัตว์ในโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
         GrowCage? found = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (!found.HasValue)
         {
@@ -515,6 +543,13 @@ public partial class Player
     /// </summary>
     private void HandleCancelPetTaskMsg(CancelPetTask msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ยกเลิกงานสัตว์ในโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
         GrowCage? found = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (!found.HasValue)
         {
@@ -563,6 +598,13 @@ public partial class Player
     /// </summary>
     private void HandleFinishPetTaskMsg(FinishPetTask msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "รับผลงานสัตว์ในโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
         GrowCage? found = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (!found.HasValue)
         {
@@ -685,6 +727,15 @@ public partial class Player
     /// </summary>
     private void HandleCageAvailableTaskMsg(GetAvailableTask msg, uint seq)
     {
+        if (!string.IsNullOrEmpty(msg.EntityId) &&
+            !MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ดูงานในโรงเลี้ยง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้โรงเลี้ยงนี้" }, seq);
+            return;
+        }
+
         Messages.Pet? pet = null;
         GrowCage? cage = _world.ArtifactManager.GetGrowCage(msg.EntityId);
         if (cage.HasValue) pet = FindCagePet(cage.Value, msg.PetId);

@@ -929,6 +929,23 @@ public class World
 
     public EstateLicense ToLicense(string estateId, EstateRecord rec)
     {
+        Messages.AccessRights? accessRights = null;
+        if (rec.AccessForOthers.HasValue ||
+            rec.AccessForFriends != null ||
+            rec.AccessForClanMembers != null)
+        {
+            accessRights = new Messages.AccessRights
+            {
+                ForOthers = (Shared.Estate.AccessRights)(rec.AccessForOthers ?? 0),
+                ForFriends = rec.AccessForFriends?.ToDictionary(
+                    pair => (Shared.Player.FriendType)pair.Key,
+                    pair => (Shared.Estate.AccessRights)pair.Value),
+                ForClanMembers = rec.AccessForClanMembers?.ToDictionary(
+                    pair => pair.Key,
+                    pair => (Shared.Estate.AccessRights)pair.Value)
+            };
+        }
+
         return new EstateLicense
         {
             EstateId = estateId,
@@ -939,9 +956,7 @@ public class World
             Size = rec.Size,
             RegionId = rec.RegionId,
             Tile = new Point2(rec.TileX, rec.TileY),
-            AccessRights = rec.AccessForOthers.HasValue
-                ? new Messages.AccessRights { ForOthers = (Shared.Estate.AccessRights)rec.AccessForOthers.Value }
-                : null
+            AccessRights = accessRights
         };
     }
 

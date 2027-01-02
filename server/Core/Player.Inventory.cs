@@ -152,6 +152,7 @@ public partial class Player
         });
         _connection.Recv(delegate(SetSectionItemOrder msg, PacketHeader header)
         {
+            if (!MayTouchArtifact(msg.EntityId, "จัดลำดับคลัง")) return;
             WarehouseStore.SetItemOrder(msg.EntityId, msg.SectionName, msg.ItemOrder);
         });
         // สร้างแท็บใหม่ในคลัง — client/InventorySystem.cs:700-711 ใช้ .All() ⇒ รับคำตอบชนิดใดก็ได้
@@ -350,7 +351,9 @@ public partial class Player
 
     private void HandleMakeSectionMsg(MakeSection msg, uint seq)
     {
-        if (!MayTouchArtifact(msg.EntityId, "สร้างแท็บคลัง"))
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "สร้างแท็บคลัง", Shared.Estate.AccessRights.Give,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
         {
             Send(new Abort { Text = "ทำกับสิ่งปลูกสร้างนี้ไม่ได้" }, seq);
             return;
@@ -761,9 +764,12 @@ public partial class Player
     /// </summary>
     private void HandleGetWarehouseMsg(GetWarehouse msg, uint seq)
     {
-        // ⚠️ ตู้/คลังผูกกับสิ่งปลูกสร้าง ⇒ ต้องเป็นเจ้าของและอยู่ใกล้ ไม่งั้นเดินผ่านบ้านคนอื่น
-        // จำ entity id จากแพ็กเก็ต แล้วขนของทั้งคลังเข้ากระเป๋าตัวเองได้โดยเจ้าของไม่รู้ตัว
-        if (!MayTouchArtifact(msg.EntityId, "เปิดตู้")) return;
+        // อ่านแท็บได้เมื่อมีสิทธิ์ Give หรือ Take; การดึงของจริงยังตรวจ Take แยกอีกครั้ง
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เปิดตู้",
+                Shared.Estate.AccessRights.Give | Shared.Estate.AccessRights.Take,
+                requireAny: true, allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
         WarehouseStore.EnsureDefaultSection(msg.EntityId, DefaultWarehouseSection);
         Send(new Messages.Warehouse
         {
@@ -785,9 +791,12 @@ public partial class Player
     /// </summary>
     private void HandleGetSectionItemsMsg(GetSectionItems msg, uint seq)
     {
-        // ⚠️ ตู้/คลังผูกกับสิ่งปลูกสร้าง ⇒ ต้องเป็นเจ้าของและอยู่ใกล้ ไม่งั้นเดินผ่านบ้านคนอื่น
-        // จำ entity id จากแพ็กเก็ต แล้วขนของทั้งคลังเข้ากระเป๋าตัวเองได้โดยเจ้าของไม่รู้ตัว
-        if (!MayTouchArtifact(msg.EntityId, "ดูของในตู้")) return;
+        // แสดงรายการได้เมื่อมีสิทธิ์ Give หรือ Take; เพิ่ม/ถอนของยังตรวจซ้ำที่คำสั่งเขียน
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ดูของในตู้",
+                Shared.Estate.AccessRights.Give | Shared.Estate.AccessRights.Take,
+                requireAny: true, allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
         List<Item> items = WarehouseStore.Items(msg.EntityId, msg.SectionName, create: false);
         Send(new SectionItems
         {
@@ -804,6 +813,14 @@ public partial class Player
     /// </summary>
     private void HandleAddItemsToWarehouseMsg(AddItemsToWarehouse msg)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ฝากของเข้าคลัง", Shared.Estate.AccessRights.Give,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+        {
+            Send(new Abort { Text = "ไม่มีสิทธิ์ฝากของในคลังนี้" });
+            return;
+        }
+
         List<Item> section = WarehouseStore.Items(msg.EntityId, msg.SectionName, create: false);
         if (section == null)
         {
@@ -845,9 +862,10 @@ public partial class Player
     /// </summary>
     private void HandlePopItemsFromWarehouseMsg(PopItemsFromWarehouse msg)
     {
-        // ⚠️ ตู้/คลังผูกกับสิ่งปลูกสร้าง ⇒ ต้องเป็นเจ้าของและอยู่ใกล้ ไม่งั้นเดินผ่านบ้านคนอื่น
-        // จำ entity id จากแพ็กเก็ต แล้วขนของทั้งคลังเข้ากระเป๋าตัวเองได้โดยเจ้าของไม่รู้ตัว
-        if (!MayTouchArtifact(msg.EntityId, "เอาของออกจากตู้")) return;
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เอาของออกจากตู้", Shared.Estate.AccessRights.Take,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
         List<Item> section = WarehouseStore.Items(msg.EntityId, msg.SectionName, create: false);
         if (section == null) return;
         int free = InventoryMaxSizeMirroredFromPlayerCs
@@ -887,6 +905,12 @@ public partial class Player
     /// </summary>
     private void HandleMoveItemsInWarehouseMsg(MoveItemsInWarehouse msg)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ย้ายของระหว่างแท็บ",
+                Shared.Estate.AccessRights.Give | Shared.Estate.AccessRights.Take,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
+
         List<Item> from = WarehouseStore.Items(msg.EntityId, msg.SourceSectionName, create: false);
         List<Item> to = WarehouseStore.Items(msg.EntityId, msg.TargetSectionName, create: false);
         if (from == null || to == null || ReferenceEquals(from, to)) return;

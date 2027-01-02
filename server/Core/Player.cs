@@ -39,6 +39,8 @@ public partial class Player
 
     private readonly Func<string, PlayerContext> _resolvePlayerContext;
 
+    private readonly Func<string, PlayerContext> _resolvePersonalRegionOwner;
+
     private readonly Action<string, Member> _notifyPlayerMember;
 
     private readonly PartyRegistry _partyRegistry;
@@ -82,7 +84,8 @@ public partial class Player
         ClanRegistry clanRegistry = null, Func<string, PlayerContext> resolvePlayerContext = null,
         Action<string, Member> notifyPlayerMember = null, PartyRegistry partyRegistry = null,
         Func<string, Player> resolveOnlinePlayer = null, SocialRegistry socialRegistry = null,
-        Action<IEnumerable<string>> notifySocialUpdates = null, ChatService chatService = null)
+        Action<IEnumerable<string>> notifySocialUpdates = null, ChatService chatService = null,
+        Func<string, PlayerContext> resolvePersonalRegionOwner = null)
     {
         EntityId = entityId;
         _connection = connection;
@@ -90,6 +93,7 @@ public partial class Player
         _context = context;
         _clanRegistry = clanRegistry;
         _resolvePlayerContext = resolvePlayerContext;
+        _resolvePersonalRegionOwner = resolvePersonalRegionOwner;
         _notifyPlayerMember = notifyPlayerMember;
         _partyRegistry = partyRegistry;
         _resolveOnlinePlayer = resolveOnlinePlayer;
@@ -140,6 +144,60 @@ public partial class Player
                 Console.WriteLine($"[เดิน] ปฏิเสธก้อนผิดขนาดจาก {Short(EntityId)}");
                 return;
             }
+            Movement latest = msg.Movements[^1];
+            Location[] path = latest.Path;
+
+            // Use the server's last accepted position as the real origin. Path[0]
+            // comes from the client and must not be trusted to establish where the
+            // player started.
+            WorldPosition origin = _context.AppearPlayer.Move.Movements[0].Path[0].Position;
+            Point2 originTile = new Point2(
+                (int)Math.Floor(origin.x / 200f),
+                (int)Math.Floor(origin.y / 200f));
+            string startingEstateId = null;
+            bool mayExitStartingEstate = false;
+            Point2 originCell = World.CellFromTile(originTile);
+            if (_world.TryGetEstateIdAtCell(originCell, out string originEstateId))
+            {
+                startingEstateId = originEstateId;
+                mayExitStartingEstate = !CanAccessEstateRecord(
+                    _world.GetEstate(originEstateId), Shared.Estate.AccessRights.Enter);
+            }
+
+            // Authorize every client-supplied waypoint. While a player is already
+            // inside an estate whose Enter permission was revoked, allow movement
+            // within that same estate until they leave it; after that, re-entry is
+            // checked normally.
+            bool leftStartingEstate = false;
+            for (int i = 0; i < path.Length; i++)
+            {
+                WorldPosition destination = path[i].Position;
+                Point2 destinationTile = new Point2(
+                    (int)Math.Floor(destination.x / 200f),
+                    (int)Math.Floor(destination.y / 200f));
+                Point2 cell = World.CellFromTile(destinationTile);
+                string destinationEstateId = _world.TryGetEstateIdAtCell(cell, out string foundEstateId)
+                    ? foundEstateId
+                    : null;
+
+                if (mayExitStartingEstate && !leftStartingEstate &&
+                    string.Equals(destinationEstateId, startingEstateId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (mayExitStartingEstate &&
+                    !string.Equals(destinationEstateId, startingEstateId, StringComparison.Ordinal))
+                {
+                    leftStartingEstate = true;
+                }
+                if (CanAccessEstateAtTile(destinationTile, Shared.Estate.AccessRights.Enter))
+                    continue;
+
+                Console.WriteLine($"[ที่ดิน] ปฏิเสธ {Short(EntityId)} ผ่าน cell " +
+                                  $"[{cell.x},{cell.y}] (waypoint {i}) — ไม่มีสิทธิ์ Enter");
+                return;
+            }
+
             _world.BroadCast(msg);
             HandleMoveMsg(msg.Movements);
         });
@@ -206,6 +264,13 @@ public partial class Player
         });
         _connection.Recv(delegate(RestOn msg, PacketHeader header)
         {
+            if (!MayAccessArtifactWithEstateRights(
+                    msg.EntityId, "พักที่สิ่งปลูกสร้าง",
+                    Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+            {
+                Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, header.Seq);
+                return;
+            }
             Send(default(OK), header.Seq);
             // นั่งพัก = ความชันของ fatigue/life/health เปลี่ยน ⇒ ต้องส่งเส้นชุดใหม่ทันที
             // ไม่ใช่รอรอบตรวจ (ค่าจาก status_effects.json → "rest" ดู SurvivalTuning)
@@ -219,6 +284,13 @@ public partial class Player
         });
         _connection.Recv(delegate(Wash msg, PacketHeader header)
         {
+            if (!MayAccessArtifactWithEstateRights(
+                    msg.EntityId, "ล้างตัวที่สิ่งปลูกสร้าง",
+                    Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+            {
+                Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, header.Seq);
+                return;
+            }
             Send(new Messages.Timer { Duration = 5f }, header.Seq);
             OnContextChanged();
         });
@@ -276,7 +348,7 @@ public partial class Player
         // จากนั้นเกมขอรายละเอียดของแต่ละปลายทางต่อด้วย GetRegion (client/MapSystem.cs:642)
         _connection.Recv(delegate(GetRoutes msg, PacketHeader header)
         {
-            HandleGetRoutesMsg(header.Seq);
+            HandleGetRoutesMsg(msg, header.Seq);
         });
         _connection.Recv(delegate(GetRegion msg, PacketHeader header)
         {
@@ -1272,6 +1344,15 @@ public partial class Player
                 // (ป้าย/ประตู/หุ่น) อยู่ข้างล่างและต้องใช้ค่านี้ด้วย
                 bool mine = string.Equals(_world.ArtifactManager.OwnerOf(touch.EntityId),
                                           EntityId, StringComparison.Ordinal);
+                bool mayUseFacility = !touched.HasValue ||
+                    MayAccessArtifactWithEstateRights(
+                        touch.EntityId, "ใช้สิ่งอำนวยความสะดวก",
+                        Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true);
+                bool mayDestruct = mine || (touched.HasValue &&
+                    MayAccessArtifactWithEstateRights(
+                        touch.EntityId, "รื้อสิ่งปลูกสร้าง",
+                        Shared.Estate.AccessRights.Destruct,
+                        allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true));
 
                 if (touched is { } building)
                 {
@@ -1303,8 +1384,8 @@ public partial class Player
                     // ⚠️ [6 ก.ย. 2026] เดิมผูกกับ `flag` (Mode.Editable) ⇒ เซิร์ฟที่รันโหมด Online
                     // ซึ่งเป็นค่าจริงใน data/config.json **ไม่มีปุ่มรื้อเลยสักหลัง** ผู้เล่นสร้างผิดที่
                     // แล้วแก้ไม่ได้ ต้องเรียกแอดมินมาลบให้ (เจอตอนเทสด้วย bot — เมนูมีแค่ Rest)
-                    // ⇒ ผูกกับ "เป็นเจ้าของ" แทน ซึ่งตรงกับด่านจริงที่ HandleDestructMsg ใช้อยู่แล้ว
-                    if (mine || flag) list.Add(Shared.System.Interaction.DestructArtifact);
+                    // Land owner may additionally grant Destruct on their own estate buildings.
+                    if (mayDestruct || flag) list.Add(Shared.System.Interaction.DestructArtifact);
                 }
                 if (!completed)
                 {
@@ -1327,9 +1408,9 @@ public partial class Player
                 //
                 // ข้อมูลจริง entity_types/artifact.json: prototype ที่มี component นี้ 61 ชนิด
                 // เช่น s02_bonfire (7111) = 요리용 모닥불 "กองไฟทำอาหาร"
-                if (blueprint.Components.Contains("Workbench")) list.Add(Shared.System.Interaction.Craft);
-                if (blueprint.Components.Contains("Washable")) list.Add(Shared.System.Interaction.Wash);
-                if (blueprint.Components.Contains("Shelter")) list.Add(Shared.System.Interaction.Rest);
+                if (mayUseFacility && blueprint.Components.Contains("Workbench")) list.Add(Shared.System.Interaction.Craft);
+                if (mayUseFacility && blueprint.Components.Contains("Washable")) list.Add(Shared.System.Interaction.Wash);
+                if (mayUseFacility && blueprint.Components.Contains("Shelter")) list.Add(Shared.System.Interaction.Rest);
 
                 // [7 ก.ย. 2026] "불 붙이기 / 불 끄기" — จุดไฟและดับไฟกองไฟ เตาเผา เตาอบ
                 //
@@ -1349,7 +1430,7 @@ public partial class Player
                 //
                 // ไม่ผูกกับ `flag` (Mode.Editable) และไม่เช็คเจ้าของ: กองไฟเป็นของใช้ร่วมกัน
                 // (ต้นฉบับไม่เช็คเจ้าของในเมนูนี้) และ HandleBurnableMsg มีด่านระยะทางอยู่แล้ว
-                if (blueprint.Components.Contains("Burnable") && !string.IsNullOrEmpty(blueprint.DefaultLook))
+                if (mayUseFacility && blueprint.Components.Contains("Burnable") && !string.IsNullOrEmpty(blueprint.DefaultLook))
                 {
                     list.Add(IsBurning(touched, blueprint)
                         ? Shared.System.Interaction.Extinguish
@@ -1373,7 +1454,7 @@ public partial class Player
                 // (client/Durango.UI/ExploreGroup.cs:259 AddInteractionHandler(Interaction.SailingRoutes)
                 //  → Open(entityId, tile, RouteType.Normal) → ยิง GetRoutes มาที่เซิร์ฟ)
                 // เกมไม่ได้ดู components เอง มันเชื่อรายการที่เซิร์ฟส่งมาใน Touched.Interactions ล้วน ๆ
-                if (blueprint.Components.Contains("Port")) list.Add(Shared.System.Interaction.SailingRoutes);
+                if (mayUseFacility && blueprint.Components.Contains("Port")) list.Add(Shared.System.Interaction.SailingRoutes);
                 // [8 ก.ย. 2026] แปลงเพาะปลูก — ปลูกเมื่อว่าง · เก็บเกี่ยวเมื่อต้นโต (Collect + Collectible)
                 //
                 // ⚠️ เดิมผูก Plant กับ `flag` (Mode.Editable) ⇒ เซิร์ฟที่รันโหมด Online
@@ -1387,14 +1468,18 @@ public partial class Player
                 // ป้ายข้อมูลฝั่งเกมเขียน "수확 가능" เมื่อ GrowsUntil ถึงแล้ว (ArtifactInfoMainWidget.cs:534)
                 if (blueprint.Components.Contains("Growable"))
                 {
+                    bool mayUseFarmPlot = mine || MayAccessArtifactWithEstateRights(
+                        touch.EntityId, "ใช้แปลงเพาะปลูก",
+                        Shared.Estate.AccessRights.UseFacility,
+                        allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true);
                     Farming? farming = touched?.States.Farming;
                     bool occupied = farming.HasValue;
                     bool mature = occupied && FarmHarvest.IsMature(farming.Value, Gauge.CurrentTime);
-                    if (!occupied && (mine || flag))
+                    if (!occupied && (mayUseFarmPlot || flag))
                     {
                         list.Add(Shared.System.Interaction.Plant);
                     }
-                    if (mature && (mine || flag))
+                    if (mature && (mayUseFarmPlot || flag))
                     {
                         string seed = _world.ArtifactManager.PlantedSeed(touch.EntityId);
                         Crop harvestCrop = CropYaml.Get(seed);
@@ -1409,8 +1494,8 @@ public partial class Player
                 // [5 ก.ย. 2026] กรง — ไม่ใส่ 2 บรรทัดนี้ แตะกรงแล้วไม่มีปุ่มอะไรขึ้นเลย
                 // (client/Durango.UI/GrowCageGroup.cs:62 ผูกหน้าจอไว้กับ Interaction.Cage)
                 // สถานะความจุกรงเติมให้ตอนสร้าง/โหลดโลกแล้วที่ Support/CageTypes.cs
-                if (blueprint.Components.Contains("GrowCage")) list.Add(Shared.System.Interaction.Cage);
-                if (blueprint.Components.Contains("DomesticCage")) list.Add(Shared.System.Interaction.OpenDomesticCage);
+                if (mayUseFacility && blueprint.Components.Contains("GrowCage")) list.Add(Shared.System.Interaction.Cage);
+                if (mayUseFacility && blueprint.Components.Contains("DomesticCage")) list.Add(Shared.System.Interaction.OpenDomesticCage);
                 if (blueprint.Components.Contains("Modular") && flag)
                 {
                     list.Add(Shared.System.Interaction.AddOnManage);
@@ -1572,6 +1657,111 @@ public partial class Player
     /// ⚠️ ค่าตั้งต้นคือ **ไม่มีใครเป็นแอดมิน** ⇒ คำสั่ง cheat ปิดสนิท
     /// ไม่ตั้ง = ปลอดภัย · ตั้งผิด = แค่ใช้คำสั่งไม่ได้ ไม่ได้เปิดช่องให้ใคร
     /// </summary>
+    private bool CanAccessEstateRecord(
+        EstateRecord estate,
+        Shared.Estate.AccessRights required,
+        bool requireAny = false)
+    {
+        if (estate == null) return false;
+        if (string.Equals(estate.OwnerId, EntityId, StringComparison.Ordinal)) return true;
+
+        PlayerContext owner = _resolvePlayerContext?.Invoke(estate.OwnerId);
+        return EstateAccessPolicy.Allows(
+            estate, owner, _context, _socialRegistry, required, requireAny);
+    }
+
+    private bool CanAccessEstateAtTile(
+        Point2 tile,
+        Shared.Estate.AccessRights required,
+        bool requireAny = false)
+    {
+        Point2 cell = World.CellFromTile(tile);
+        if (!_world.TryGetEstateIdAtCell(cell, out string estateId)) return true;
+
+        EstateRecord estate = _world.GetEstate(estateId);
+        return CanAccessEstateRecord(estate, required, requireAny);
+    }
+
+    /// <summary>
+    /// Checks every claimed 4x4 estate cell touched by a placement footprint.
+    /// Unclaimed cells remain available; each claimed cell must authorize the action.
+    /// </summary>
+    private bool CanAccessEstateFootprint(
+        Point2 tile,
+        Point2 size,
+        Shared.Estate.AccessRights required)
+    {
+        int width = Math.Max(1, size.x);
+        int height = Math.Max(1, size.y);
+        Point2 first = World.CellFromTile(tile);
+        Point2 last = World.CellFromTile(new Point2(tile.x + width - 1, tile.y + height - 1));
+        var checkedEstates = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int cellX = first.x; cellX <= last.x; cellX++)
+        {
+            for (int cellY = first.y; cellY <= last.y; cellY++)
+            {
+                if (!_world.TryGetEstateIdAtCell(new Point2(cellX, cellY), out string estateId))
+                    continue;
+                if (!checkedEstates.Add(estateId)) continue;
+
+                EstateRecord estate = _world.GetEstate(estateId);
+                if (!CanAccessEstateRecord(estate, required))
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Authorization for estate-controlled object actions. The object's owner retains
+    /// normal control. For Give/Take/Destruct, a visitor grant only applies when the
+    /// object belongs to the land owner; it must not override another player's object ownership.
+    /// </summary>
+    private bool MayAccessArtifactWithEstateRights(
+        string artifactEntityId,
+        string what,
+        Shared.Estate.AccessRights required,
+        bool requireAny = false,
+        bool allowUnclaimed = false,
+        bool requireEstateOwnerOwnsArtifact = false)
+    {
+        AppearArtifact? found = _world.ArtifactManager.Get(artifactEntityId);
+        if (!found.HasValue)
+        {
+            Console.WriteLine($"[สิทธิ์ที่ดิน] {Short(EntityId)} {what}: ไม่พบสิ่งปลูกสร้าง {artifactEntityId}");
+            return false;
+        }
+
+        AppearArtifact artifact = found.Value;
+        int reach = ArtifactReachTiles + Math.Max(artifact.Size.x, artifact.Size.y);
+        if (!IsWithinTiles(artifact.Tile, reach))
+        {
+            Console.WriteLine($"[สิทธิ์ที่ดิน] {Short(EntityId)} {what} {artifactEntityId}: อยู่ไกลเกินไป");
+            return false;
+        }
+
+        string artifactOwnerId = _world.ArtifactManager.OwnerOf(artifactEntityId);
+        if (string.Equals(artifactOwnerId, EntityId, StringComparison.Ordinal))
+            return true;
+
+        Point2 cell = World.CellFromTile(artifact.Tile);
+        if (!_world.TryGetEstateIdAtCell(cell, out string estateId))
+            return allowUnclaimed;
+
+        EstateRecord estate = _world.GetEstate(estateId);
+        if (estate == null) return false;
+        if (requireEstateOwnerOwnsArtifact &&
+            !string.Equals(estate.OwnerId, artifactOwnerId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return CanAccessEstateRecord(estate, required, requireAny);
+    }
+
+    /// <summary>ผู้เล่นคนนี้เป็นผู้ดูแลไหม — รายชื่อจาก --admins หรือ DURANGO_ADMINS</summary>
     private bool IsAdmin => Admins.Contains(EntityId);
 
     /// <summary>รายชื่อ entity id ของผู้ดูแล — Program ตั้งให้ตอนบูต</summary>
@@ -1714,7 +1904,11 @@ public partial class Player
     /// </summary>
     private void HandleDestructMsg(DestructArtifact msg, uint seq)
     {
-        if (!MayTouchArtifact(msg.EntityId, "รื้อ")) return;
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "รื้อ",
+                Shared.Estate.AccessRights.Destruct,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
         // ⚠️ [6 ก.ย. 2026] ของในตู้ไม่ได้ถูกลบไปกับหลัง แต่จะหายจากไฟล์ในรอบเซฟถัดไป
         // แล้วดึงคืนไม่ได้ (เหตุผลเต็มที่ Player.Inventory.HasStoredItems)
         if (HasStoredItems(msg.EntityId))
@@ -1785,11 +1979,16 @@ public partial class Player
 
     private void HandleGetAddOnsMsg(GetAddOns msg, uint seq)
     {
+        // Add-on management is an owner/creative interaction. Do not trust the
+        // client's menu visibility as authorization for a directly forged packet.
+        if (!MayTouchArtifact(msg.EntityId, "ดูส่วนประกอบเสริม")) return;
         Send(_world.ArtifactManager.GetAddons(msg.EntityId), seq);
     }
 
     private void HandlePlaceAddOnsMsg(PlaceAddOns msg, uint seq)
     {
+        if (!MayTouchArtifact(msg.EntityId, "ติดตั้งส่วนประกอบเสริม")) return;
+
         var dictionary = new Dictionary<int, Item>();
         AddOns addons = _world.ArtifactManager.GetAddons(msg.EntityId);
         foreach (var pair in msg.AddOnPlacements)
@@ -1827,6 +2026,12 @@ public partial class Player
 
     private void HandlePlantSeedMsg(PlantSeed msg)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ปลูกพืช",
+                Shared.Estate.AccessRights.UseFacility,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
+
         foreach (Item inventoryItem in _context.InventoryItems)
         {
             if (inventoryItem.Id != msg.SeedItemId) continue;
@@ -1847,17 +2052,27 @@ public partial class Player
 
     private void HandleChargeEffectMsg(ChargeEffect msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เติมเอฟเฟกต์สิ่งปลูกสร้าง",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, seq);
+            return;
+        }
         _world.ArtifactManager.ChargeEffect(msg.EntityId);
         Send(default(OK), seq);
     }
 
     private void HandleScribbleMsg(Scribble msg)
     {
+        // The live interaction is owner-only; client-side menu filtering is not a security boundary.
+        if (!MayTouchArtifact(msg.EntityId, "เขียนป้ายหรือกระดาน")) return;
         _world.ArtifactManager.Scribble(msg);
     }
 
     private void HandleChangeDecorationMsg(Messages.Display msg)
     {
+        if (!MayTouchArtifact(msg.EntityId, "เปลี่ยนของตกแต่ง")) return;
         _world.ArtifactManager.ChangeDecoration(msg.EntityId);
     }
 
@@ -2208,8 +2423,16 @@ public partial class Player
     /// ตีความ null เป็น Money.ForFree แล้วข้ามหน้าจ่ายเงินไปเลย) — ค่าเดินเรือเป็นเรื่องของ
     /// ระบบเศรษฐกิจซึ่งยังไม่ได้ทำ จึงให้ฟรีไปก่อนแทนที่จะตั้งตัวเลขเดาเอง
     /// </summary>
-    private void HandleGetRoutesMsg(uint seq)
+    private void HandleGetRoutesMsg(GetRoutes msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เปิดเส้นทางจากท่าเรือ",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้ท่าเรือนี้" }, seq);
+            return;
+        }
+
         // จัดเกาะเข้ากลุ่มตาม Role ของ template จริง ไม่ใช่ Role เดียวทั้งหมด —
         // client/Durango.UI/WorldRoutesUnstableArea.cs:236 จับคู่โซนด้วย Role+Level+MajorBiome
         // ของ template ⇒ ส่ง Role ที่ไม่ตรง เกาะจะไม่ไปโผล่ในโซนไหนเลย
@@ -2344,7 +2567,14 @@ public partial class Player
     {
         string target = regionId;
         bool knownCatalog = !string.IsNullOrEmpty(target) && RegionCatalog.TryGet(target, out _);
-        bool knownPersonal = !string.IsNullOrEmpty(target) && (string.Equals(target, _context.PersonalRegionId, StringComparison.OrdinalIgnoreCase) || target.StartsWith("personal_", StringComparison.OrdinalIgnoreCase));
+        bool knownPersonal = !string.IsNullOrEmpty(target) &&
+                             target.StartsWith("personal_", StringComparison.OrdinalIgnoreCase);
+        if (knownPersonal && !TryAuthorizePersonalRegion(target, expectedOwnerId: null, out string admissionError))
+        {
+            Console.WriteLine($"[sail] ปฏิเสธการเข้าเกาะส่วนตัว '{target}': {admissionError}");
+            Send(new Abort { Text = admissionError }, seq);
+            return;
+        }
         if (!string.IsNullOrEmpty(target) && !knownCatalog && !knownPersonal)
         {
             Console.WriteLine($"[sail] ปฏิเสธ: ไม่รู้จักเกาะ '{target}'");
