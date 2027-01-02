@@ -10,13 +10,34 @@ Community fixes and experiments for the Durango: Wild Lands OffServer setup, bas
 
 This is an independent community project, not an official NEXON release. Upstream code comments and attribution are retained. No new license is asserted over upstream code or game assets.
 
-## Current fixes
+## Gameplay features and status
 
-- Personal-island maps resolve their terrain template correctly.
-- Grazing and recalling pets immediately update player-save state.
-- Chasing uses actual run animation clips for 205 animal types, extracted and verified against installed client assets. Wandering retains walking animations.
+This project extends the community Durango server and client setup. The list below separates implemented server behavior from client flows that still need in-game verification; a registered protocol handler alone is not treated as a finished feature.
 
-Eight mammoth-family types still need adult/baby run mapping resolved; one decorative type has no verified run clip. Real-client verification remains pending. Several social and story systems are unfinished; see [FUNCTIONALITY-AUDIT.md](FUNCTIONALITY-AUDIT.md) for fixed, incomplete, and unverified functionality.
+### Implemented in the server
+
+- **Friends:** persistent, cluster-wide friend requests with send, accept, refuse, cancel, remove, and friend-type changes. Friend relationships are stored separately from character saves.
+- **Parties:** cluster-wide online parties with up to five members; create, invite, accept, reject/cancel invitations, leave, kick, and transfer leadership. Invitations expire after five minutes. Disconnects clean up party membership and select a successor leader when needed. Party state is runtime-only and is not saved as character progression.
+- **Chat:** Region, Clan, Party, and Personal Island channels are routed by region or membership. Plain-text messages are limited to 500 characters; up to 100 recent messages per channel are kept in memory and are lost when the server restarts. Private conversations and Clan War chat are not available.
+- **Clans:** persistent clan creation, applications, approve/reject, leave, kick, rename, clan information edits, and assignment of existing roles. Clan chat is membership-scoped. Creation is free in this server build and the default capacity is a server policy of 20 members.
+- **Personal islands:** create an island from an allowed terrain template, return to the owner's island, visit another personal island, and manage its admission list. Personal-island map responses resolve the terrain template separately from the logical island ID.
+- **Daily quests:** tracked daily objectives receive progress from supported gathering, crafting, building, hunting, and farming events. Progress is saved with the character and daily objectives reset on the configured reset day. Claiming a completed tracked daily quest grants skill experience.
+- **Farming and world interactions:** harvesting a mature crop is supported; burnable objects can be lit and extinguished. Pet grazing and recall now notify the player-save path so the changed state is not left stale.
+- **Wildlife animations:** chasing uses verified run clips for 205 of 214 animal types; wandering continues to use walking animations.
+
+### Partial, client-dependent, or not yet available
+
+- **Party Invite in the standard client UI:** the server protocol and the client's built-in Party Invite action exist, but the unmodified Friend List row does not open the player profile action. The optional [Friend List → Party Invite client patch](tools/ClientFriendPartyInvitePatch/README.md) exposes that existing action. The patcher makes a guarded change to the local client DLL and keeps a SHA-256-verified original backup. Two-client in-game invitation and acceptance should still be checked after applying it.
+- **Social features not enabled:** player follow/unfollow, block/unblock, favorite islands, and private conversations.
+- **Advanced clan features not enabled:** clan invitations, custom role definitions/order, emblems, fund donations, clan rewards, research, and clan war features.
+- **Farming features not enabled:** watering, fertilizing, uprooting, rapid growth, sprinklers, and the farming encyclopedia.
+- **Story and tutorial progression:** the original prologue, tutorial-island departure/boat flow, guide-progress handling, epic story warps, and full story quest engine are incomplete. The Daily quest engine does not mean the main story is restored.
+- **Player market:** player sale listings, sale/purchase history, and payment collection are not implemented. The current market catalogue/buy behavior should not be mistaken for a player-to-player marketplace.
+- **Shared music:** publishing and shared playback are unavailable.
+- **Remote Playit hosting:** the current gateway/gameplay response does not yet advertise separate public tunnel hostnames and ports; the Playit section below is a preparation guide, not a verified remote-hosting workflow.
+- **Animal animation gaps:** eight mammoth-family types still need adult/baby run mappings resolved, and one decorative type has no verified run clip.
+
+Region chat and friend addition have been exercised in the local game setup. Other multiplayer flows, including Clan/Party chat and Party invitations after the optional client patch, still need two-client end-to-end verification. See [FUNCTIONALITY-AUDIT.md](FUNCTIONALITY-AUDIT.md) for implementation notes and known limitations.
 
 ## Install on Windows
 
@@ -77,6 +98,43 @@ The launcher currently has no Playit configuration page. See [Playit's support d
 See [launcher/README.md](launcher/README.md) for launcher build instructions and verification details.
 
 ## Build and run from source
+
+Requires the **.NET 9 SDK**. The launcher is a Windows x64 WPF application targeting `net9.0-windows`; build and publish it from Windows.
+
+### Build and test the launcher
+
+Build the launcher project:
+
+```powershell
+dotnet build .\launcher\ProjectDoorango.Launcher.csproj -c Release
+```
+
+Run the launcher regression checks and print the report:
+
+```powershell
+$report = Join-Path $env:TEMP "launcher-self-test.txt"
+dotnet .\launcher\bin\Release\net9.0-windows\ProjectDoorango.dll --self-test $report
+if ($LASTEXITCODE -ne 0) { throw "Launcher self-test failed" }
+Get-Content $report
+```
+
+Publish a self-contained, single-file Windows x64 executable:
+
+```powershell
+dotnet publish .\launcher\ProjectDoorango.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\launcher\publish
+```
+
+The standalone executable is `launcher\publish\ProjectDoorango.exe`. Players do not need a separate .NET installation. The optional live download smoke test is:
+
+```powershell
+dotnet .\launcher\bin\Release\net9.0-windows\ProjectDoorango.dll --download-smoke (Join-Path $env:TEMP "launcher-download-smoke.txt")
+```
+
+See [launcher/README.md](launcher/README.md) for launcher layout, command-line options, isolation behavior, and additional verification details.
+
+### Build and run the server
+
+From the repository root:
 
 Requires the **.NET 9 SDK**. From the repository root:
 
