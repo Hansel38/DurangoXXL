@@ -888,7 +888,12 @@ try
 
     Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Give) &&
            !EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Take),
-        "estate friend rights are resolved by the owner's friendship level");
+        "estate JustFriend rights are resolved by the owner's friendship level");
+    Expect(admissionSocial.SetFriendType(islandOwner.EntityId, friendVisitor.EntityId,
+               Shared.Player.FriendType.BestFriend).Success &&
+           EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Take) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Give),
+        "estate BestFriend rights use the separate BestFriend permission entry");
     Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Take) &&
            !EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Give),
         "estate clan-role rights take precedence over the friend rule");
@@ -916,6 +921,12 @@ try
     };
     Expect(!EstateAccessPolicy.Allows(missingClanRole, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Take),
         "missing clan-role permission entries fail closed");
+
+    EstateRecord legacyEstate = Newtonsoft.Json.JsonConvert.DeserializeObject<EstateRecord>(
+        "{\\"type\\":4,\\"owner_id\\":\\"admission-owner\\",\\"access_for_others\\":1}");
+    Expect(legacyEstate.AccessForOthers == (int)EstateAccessRights.Enter &&
+           legacyEstate.AccessForFriends == null && legacyEstate.AccessForClanMembers == null,
+        "legacy .world estate records without friend/clan fields remain readable");
 
     var persistedEstate = new EstateRecord
     {
