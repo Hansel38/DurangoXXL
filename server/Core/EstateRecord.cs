@@ -35,4 +35,11 @@ public class EstateRecord
 
 	[JsonProperty("access_for_others")]
 	public int? AccessForOthers;
+
+	// Optional for backward compatibility with existing .world saves.
+	[JsonProperty("access_for_friends", NullValueHandling = NullValueHandling.Ignore)]
+	public Dictionary<int, int> AccessForFriends;
+
+	[JsonProperty("access_for_clan_members", NullValueHandling = NullValueHandling.Ignore)]
+	public Dictionary<int, int> AccessForClanMembers;
 }
