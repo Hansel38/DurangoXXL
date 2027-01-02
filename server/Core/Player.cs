@@ -222,6 +222,13 @@ public partial class Player
         });
         _connection.Recv(delegate(RestOn msg, PacketHeader header)
         {
+            if (!MayAccessArtifactWithEstateRights(
+                    msg.EntityId, "พักที่สิ่งปลูกสร้าง",
+                    Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+            {
+                Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, header.Seq);
+                return;
+            }
             Send(default(OK), header.Seq);
             // นั่งพัก = ความชันของ fatigue/life/health เปลี่ยน ⇒ ต้องส่งเส้นชุดใหม่ทันที
             // ไม่ใช่รอรอบตรวจ (ค่าจาก status_effects.json → "rest" ดู SurvivalTuning)
@@ -235,6 +242,13 @@ public partial class Player
         });
         _connection.Recv(delegate(Wash msg, PacketHeader header)
         {
+            if (!MayAccessArtifactWithEstateRights(
+                    msg.EntityId, "ล้างตัวที่สิ่งปลูกสร้าง",
+                    Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+            {
+                Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้สิ่งอำนวยความสะดวกนี้" }, header.Seq);
+                return;
+            }
             Send(new Messages.Timer { Duration = 5f }, header.Seq);
             OnContextChanged();
         });
@@ -1288,6 +1302,15 @@ public partial class Player
                 // (ป้าย/ประตู/หุ่น) อยู่ข้างล่างและต้องใช้ค่านี้ด้วย
                 bool mine = string.Equals(_world.ArtifactManager.OwnerOf(touch.EntityId),
                                           EntityId, StringComparison.Ordinal);
+                bool mayUseFacility = !touched.HasValue ||
+                    MayAccessArtifactWithEstateRights(
+                        touch.EntityId, "ใช้สิ่งอำนวยความสะดวก",
+                        Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true);
+                bool mayDestruct = mine || (touched.HasValue &&
+                    MayAccessArtifactWithEstateRights(
+                        touch.EntityId, "รื้อสิ่งปลูกสร้าง",
+                        Shared.Estate.AccessRights.Destruct,
+                        allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true));
 
                 if (touched is { } building)
                 {
@@ -1319,8 +1342,8 @@ public partial class Player
                     // ⚠️ [6 ก.ย. 2026] เดิมผูกกับ `flag` (Mode.Editable) ⇒ เซิร์ฟที่รันโหมด Online
                     // ซึ่งเป็นค่าจริงใน data/config.json **ไม่มีปุ่มรื้อเลยสักหลัง** ผู้เล่นสร้างผิดที่
                     // แล้วแก้ไม่ได้ ต้องเรียกแอดมินมาลบให้ (เจอตอนเทสด้วย bot — เมนูมีแค่ Rest)
-                    // ⇒ ผูกกับ "เป็นเจ้าของ" แทน ซึ่งตรงกับด่านจริงที่ HandleDestructMsg ใช้อยู่แล้ว
-                    if (mine || flag) list.Add(Shared.System.Interaction.DestructArtifact);
+                    // Land owner may additionally grant Destruct on their own estate buildings.
+                    if (mayDestruct || flag) list.Add(Shared.System.Interaction.DestructArtifact);
                 }
                 if (!completed)
                 {
@@ -1343,9 +1366,9 @@ public partial class Player
                 //
                 // ข้อมูลจริง entity_types/artifact.json: prototype ที่มี component นี้ 61 ชนิด
                 // เช่น s02_bonfire (7111) = 요리용 모닥불 "กองไฟทำอาหาร"
-                if (blueprint.Components.Contains("Workbench")) list.Add(Shared.System.Interaction.Craft);
-                if (blueprint.Components.Contains("Washable")) list.Add(Shared.System.Interaction.Wash);
-                if (blueprint.Components.Contains("Shelter")) list.Add(Shared.System.Interaction.Rest);
+                if (mayUseFacility && blueprint.Components.Contains("Workbench")) list.Add(Shared.System.Interaction.Craft);
+                if (mayUseFacility && blueprint.Components.Contains("Washable")) list.Add(Shared.System.Interaction.Wash);
+                if (mayUseFacility && blueprint.Components.Contains("Shelter")) list.Add(Shared.System.Interaction.Rest);
 
                 // [7 ก.ย. 2026] "불 붙이기 / 불 끄기" — จุดไฟและดับไฟกองไฟ เตาเผา เตาอบ
                 //
@@ -1365,7 +1388,7 @@ public partial class Player
                 //
                 // ไม่ผูกกับ `flag` (Mode.Editable) และไม่เช็คเจ้าของ: กองไฟเป็นของใช้ร่วมกัน
                 // (ต้นฉบับไม่เช็คเจ้าของในเมนูนี้) และ HandleBurnableMsg มีด่านระยะทางอยู่แล้ว
-                if (blueprint.Components.Contains("Burnable") && !string.IsNullOrEmpty(blueprint.DefaultLook))
+                if (mayUseFacility && blueprint.Components.Contains("Burnable") && !string.IsNullOrEmpty(blueprint.DefaultLook))
                 {
                     list.Add(IsBurning(touched, blueprint)
                         ? Shared.System.Interaction.Extinguish
@@ -1835,7 +1858,11 @@ public partial class Player
     /// </summary>
     private void HandleDestructMsg(DestructArtifact msg, uint seq)
     {
-        if (!MayTouchArtifact(msg.EntityId, "รื้อ")) return;
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "รื้อ",
+                Shared.Estate.AccessRights.Destruct,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
+            return;
         // ⚠️ [6 ก.ย. 2026] ของในตู้ไม่ได้ถูกลบไปกับหลัง แต่จะหายจากไฟล์ในรอบเซฟถัดไป
         // แล้วดึงคืนไม่ได้ (เหตุผลเต็มที่ Player.Inventory.HasStoredItems)
         if (HasStoredItems(msg.EntityId))
