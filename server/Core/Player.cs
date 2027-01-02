@@ -306,7 +306,7 @@ public partial class Player
         // จากนั้นเกมขอรายละเอียดของแต่ละปลายทางต่อด้วย GetRegion (client/MapSystem.cs:642)
         _connection.Recv(delegate(GetRoutes msg, PacketHeader header)
         {
-            HandleGetRoutesMsg(header.Seq);
+            HandleGetRoutesMsg(msg, header.Seq);
         });
         _connection.Recv(delegate(GetRegion msg, PacketHeader header)
         {
@@ -1412,7 +1412,7 @@ public partial class Player
                 // (client/Durango.UI/ExploreGroup.cs:259 AddInteractionHandler(Interaction.SailingRoutes)
                 //  → Open(entityId, tile, RouteType.Normal) → ยิง GetRoutes มาที่เซิร์ฟ)
                 // เกมไม่ได้ดู components เอง มันเชื่อรายการที่เซิร์ฟส่งมาใน Touched.Interactions ล้วน ๆ
-                if (blueprint.Components.Contains("Port")) list.Add(Shared.System.Interaction.SailingRoutes);
+                if (mayUseFacility && blueprint.Components.Contains("Port")) list.Add(Shared.System.Interaction.SailingRoutes);
                 // [8 ก.ย. 2026] แปลงเพาะปลูก — ปลูกเมื่อว่าง · เก็บเกี่ยวเมื่อต้นโต (Collect + Collectible)
                 //
                 // ⚠️ เดิมผูก Plant กับ `flag` (Mode.Editable) ⇒ เซิร์ฟที่รันโหมด Online
@@ -2356,8 +2356,16 @@ public partial class Player
     /// ตีความ null เป็น Money.ForFree แล้วข้ามหน้าจ่ายเงินไปเลย) — ค่าเดินเรือเป็นเรื่องของ
     /// ระบบเศรษฐกิจซึ่งยังไม่ได้ทำ จึงให้ฟรีไปก่อนแทนที่จะตั้งตัวเลขเดาเอง
     /// </summary>
-    private void HandleGetRoutesMsg(uint seq)
+    private void HandleGetRoutesMsg(GetRoutes msg, uint seq)
     {
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เปิดเส้นทางจากท่าเรือ",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้ท่าเรือนี้" }, seq);
+            return;
+        }
+
         // จัดเกาะเข้ากลุ่มตาม Role ของ template จริง ไม่ใช่ Role เดียวทั้งหมด —
         // client/Durango.UI/WorldRoutesUnstableArea.cs:236 จับคู่โซนด้วย Role+Level+MajorBiome
         // ของ template ⇒ ส่ง Role ที่ไม่ตรง เกาะจะไม่ไปโผล่ในโซนไหนเลย
