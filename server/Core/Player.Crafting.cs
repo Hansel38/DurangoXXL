@@ -616,6 +616,14 @@ public partial class Player
             error = "ไม่พบโต๊ะที่อ้างถึง";
             return false;
         }
+        if (!MayAccessArtifactWithEstateRights(
+                workbench.Value.EntityId, "คราฟต์ที่โต๊ะ",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            error = "เจ้าของที่ดินไม่อนุญาตให้ใช้โต๊ะนี้";
+            return false;
+        }
+
         MergedBlueprint blueprint = BlueprintStore.GetBlueprint(artifact.Value.EntityType);
         if (blueprint?.Components == null || !blueprint.Components.Contains("Workbench"))
         {
