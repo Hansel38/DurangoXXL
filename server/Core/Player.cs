@@ -1426,14 +1426,18 @@ public partial class Player
                 // ป้ายข้อมูลฝั่งเกมเขียน "수확 가능" เมื่อ GrowsUntil ถึงแล้ว (ArtifactInfoMainWidget.cs:534)
                 if (blueprint.Components.Contains("Growable"))
                 {
+                    bool mayUseFarmPlot = mine || MayAccessArtifactWithEstateRights(
+                        touch.EntityId, "ใช้แปลงเพาะปลูก",
+                        Shared.Estate.AccessRights.UseFacility,
+                        allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true);
                     Farming? farming = touched?.States.Farming;
                     bool occupied = farming.HasValue;
                     bool mature = occupied && FarmHarvest.IsMature(farming.Value, Gauge.CurrentTime);
-                    if (!occupied && (mine || flag))
+                    if (!occupied && (mayUseFarmPlot || flag))
                     {
                         list.Add(Shared.System.Interaction.Plant);
                     }
-                    if (mature && (mine || flag))
+                    if (mature && (mayUseFarmPlot || flag))
                     {
                         string seed = _world.ArtifactManager.PlantedSeed(touch.EntityId);
                         Crop harvestCrop = CropYaml.Get(seed);
