@@ -224,7 +224,8 @@ public partial class Player
             return;
         }
         string dest = msg.RegionId;
-        if (!TryAuthorizePersonalRegion(dest, msg.OwnerId, out string admissionError))
+        string expectedOwnerId = msg.OwnerId;
+        if (!TryAuthorizePersonalRegion(dest, expectedOwnerId, out string admissionError))
         {
             Send(new Abort { Text = admissionError }, seq);
             return;
@@ -237,6 +238,14 @@ public partial class Player
         {
             try
             {
+                // The admission list can change while the client is waiting on the travel timer.
+                // Re-authorize immediately before committing the region change so revocation takes effect.
+                if (!TryAuthorizePersonalRegion(dest, expectedOwnerId, out string finalAdmissionError))
+                {
+                    Send(new Abort { Text = finalAdmissionError }, seq);
+                    return;
+                }
+
                 _context.RegionId = dest;
                 _context.AppearPlayer.Move.Movements = null;
                 if (!string.IsNullOrEmpty(_context.Path))
