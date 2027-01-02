@@ -175,6 +175,12 @@ public partial class Player
             return;
         }
 
+        if (!CanAccessEstateFootprint(msg.Tile, size, Shared.Estate.AccessRights.Occupy))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ก่อสร้างในพื้นที่นี้" }, seq);
+            return;
+        }
+
         // สูตรทั้งสองมาจาก constants.json → build → site_selection ตรง ๆ (ดู Support/BuildTuning.cs)
         float duration = (float)Math.Clamp(
             BuildTuning.EvalByArea(BuildTuning.SiteDuration, area, 2 + area), 0.0, MaxBuildSeconds);
@@ -816,6 +822,12 @@ public partial class Player
         {
             Console.WriteLine($"[สร้าง] ปฏิเสธ {Short(EntityId)}: วางที่ [{msg.Tile.x},{msg.Tile.y}] ไกลเกินไป");
             Send(new Abort { Text = "อยู่ไกลเกินไป" }, seq);
+            return;
+        }
+
+        if (!CanAccessEstateFootprint(msg.Tile, size, Shared.Estate.AccessRights.Occupy))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้วางสิ่งปลูกสร้างในพื้นที่นี้" }, seq);
             return;
         }
 
