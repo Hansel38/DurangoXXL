@@ -854,6 +854,108 @@ try
         .Invoke(admissionServer, otherReconnectArgs)!;
     Expect(otherReconnectAllowed, "personal-island reconnect admits a saved Other visitor while Other is enabled");
 
+    // Estate permissions are stored separately for outsiders, accepted friends, and clan roles.
+    static void SetClanRole(PlayerContext playerContext, int roleId)
+    {
+        AppearPlayer appear = playerContext.AppearPlayer;
+        Member member = appear.Member;
+        member.RoleId = roleId;
+        appear.Member = member;
+        playerContext.AppearPlayer = appear;
+    }
+
+    SetClanRole(clanVisitor, 17);
+    Expect(admissionSocial.RequestFriend(islandOwner.EntityId, clanVisitor.EntityId, targetExists: true).Success &&
+           admissionSocial.AcceptFriendRequest(clanVisitor.EntityId, islandOwner.EntityId).Success,
+        "estate permission fixture also marks the clan visitor as a friend");
+
+    var estateAccess = new EstateRecord
+    {
+        Type = (int)OwnerType.PersonalPlayer,
+        OwnerId = islandOwner.EntityId,
+        AccessForOthers = (int)(AccessRights.Enter | AccessRights.Occupy),
+        AccessForFriends = new Dictionary<int, int>
+        {
+            [(int)Shared.Player.FriendType.JustFriend] = (int)AccessRights.Give,
+            [(int)Shared.Player.FriendType.BestFriend] = (int)AccessRights.Take
+        },
+        AccessForClanMembers = new Dictionary<int, int>
+        {
+            [17] = (int)AccessRights.Take
+        }
+    };
+
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, AccessRights.Give) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, AccessRights.Take),
+        "estate friend rights are resolved by the owner's friendship level");
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, AccessRights.Take) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, AccessRights.Give),
+        "estate clan-role rights take precedence over the friend rule");
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, AccessRights.Enter) &&
+           EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, AccessRights.Occupy) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, AccessRights.Take),
+        "estate ForOthers rights grant only the configured permission flags");
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, islandOwner, admissionSocial,
+               AccessRights.Enter | AccessRights.UseFacility | AccessRights.Give |
+               AccessRights.Take | AccessRights.Occupy | AccessRights.Destruct),
+        "estate owner retains all rights regardless of visitor permission settings");
+
+    var missingFriendRule = new EstateRecord
+    {
+        OwnerId = islandOwner.EntityId,
+        AccessForOthers = (int)AccessRights.Take,
+        AccessForFriends = new Dictionary<int, int>()
+    };
+    Expect(!EstateAccessPolicy.Allows(missingFriendRule, islandOwner, friendVisitor, admissionSocial, AccessRights.Take),
+        "missing friend permission entries fail closed instead of falling back to ForOthers");
+    var missingClanRole = new EstateRecord
+    {
+        OwnerId = islandOwner.EntityId,
+        AccessForClanMembers = new Dictionary<int, int> { [16] = (int)AccessRights.Take }
+    };
+    Expect(!EstateAccessPolicy.Allows(missingClanRole, islandOwner, clanVisitor, admissionSocial, AccessRights.Take),
+        "missing clan-role permission entries fail closed");
+
+    var persistedEstate = new EstateRecord
+    {
+        Type = (int)OwnerType.PersonalPlayer,
+        OwnerId = islandOwner.EntityId,
+        AccessForOthers = (int)AccessRights.Enter,
+        AccessForFriends = new Dictionary<int, int> { [(int)Shared.Player.FriendType.JustFriend] = (int)AccessRights.Give },
+        AccessForClanMembers = new Dictionary<int, int> { [17] = (int)AccessRights.Take }
+    };
+    string estateJson = Newtonsoft.Json.JsonConvert.SerializeObject(persistedEstate);
+    EstateRecord restoredEstate = Newtonsoft.Json.JsonConvert.DeserializeObject<EstateRecord>(estateJson);
+    Expect(restoredEstate.AccessForOthers == (int)AccessRights.Enter &&
+           restoredEstate.AccessForFriends[(int)Shared.Player.FriendType.JustFriend] == (int)AccessRights.Give &&
+           restoredEstate.AccessForClanMembers[17] == (int)AccessRights.Take,
+        "estate access groups survive a .world-compatible JSON round trip");
+
+    var conversionWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
+    EstateLicense restoredLicense = conversionWorld.ToLicense("estate-access-test", restoredEstate);
+    Expect(restoredLicense.AccessRights.HasValue &&
+           restoredLicense.AccessRights.Value.ForOthers == AccessRights.Enter &&
+           restoredLicense.AccessRights.Value.ForFriends[Shared.Player.FriendType.JustFriend] == AccessRights.Give &&
+           restoredLicense.AccessRights.Value.ForClanMembers[17] == AccessRights.Take,
+        "estate license conversion sends all three permission groups back to the client");
+
+    var normalizedFriends = EstateAccessPolicy.NormalizeFriendRights(
+        new Dictionary<Shared.Player.FriendType, AccessRights>
+        {
+            [Shared.Player.FriendType.Invalid] = (AccessRights)0x3F,
+            [Shared.Player.FriendType.JustFriend] = (AccessRights)0x7F
+        });
+    var normalizedClan = EstateAccessPolicy.NormalizeClanRights(
+        new Dictionary<int, AccessRights>
+        {
+            [-1] = AccessRights.Destruct,
+            [17] = (AccessRights)0x7F
+        });
+    Expect(normalizedFriends.Count == 1 &&
+           normalizedFriends[(int)Shared.Player.FriendType.JustFriend] == 0x3F &&
+           normalizedClan.Count == 1 && normalizedClan[17] == 0x3F,
+        "estate permission updates discard invalid keys and mask unknown flag bits");
+
     int changes = 0;
     player.ContextChanged += () => { Call(player, "FlushPersistedState"); changes++; };
     var pets = Player.PetStore.Of(player.EntityId);
