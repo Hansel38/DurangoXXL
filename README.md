@@ -134,8 +134,7 @@ See [launcher/README.md](launcher/README.md) for launcher layout, command-line o
 
 ### Build and run the server
 
-
-Requires the **.NET 9 SDK**. From the repository root:
+From the repository root:
 
 ```powershell
 dotnet build server/DurangoServer.csproj -c Release
