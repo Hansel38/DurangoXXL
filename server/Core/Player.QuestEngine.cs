@@ -9,7 +9,7 @@ using QuestStateEnum = Shared.Quest.QuestState;
 namespace Durango.Online;
 
 /// <summary>
-/// Phase 1 quest engine — Daily (and Once when the same count-event pipeline applies).
+/// Phase 1 quest engine — Daily category only. Once and story categories are not handled by this event pipeline yet.
 /// Progress lives in <see cref="QuestStore"/> and is flushed to <c>_context.Quests</c>.
 /// </summary>
 public partial class Player
