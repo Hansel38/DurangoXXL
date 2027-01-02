@@ -28,7 +28,11 @@ public partial class Player
         if (_context.PersonalRegionAdmission is { Count: > 0 })
         {
             admission = _context.PersonalRegionAdmission
-                .Select(v => (LicenseCategory)Math.Clamp(v, 0, 3))
+                .Where(v => v == (int)LicenseCategory.Friend ||
+                            v == (int)LicenseCategory.Clan ||
+                            v == (int)LicenseCategory.Other)
+                .Distinct()
+                .Select(v => (LicenseCategory)v)
                 .ToArray();
         }
 
@@ -176,6 +180,42 @@ public partial class Player
         }, null, (int)(duration * 1000f), System.Threading.Timeout.Infinite);
     }
 
+    private bool TryAuthorizePersonalRegion(string regionId, string expectedOwnerId, out string error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(regionId) ||
+            !regionId.StartsWith("personal_", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "ไม่ทราบเกาะส่วนตัวปลายทาง";
+            return false;
+        }
+
+        PlayerContext owner = _resolvePersonalRegionOwner?.Invoke(regionId);
+        if (owner == null ||
+            !string.Equals(owner.PersonalRegionId, regionId, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(owner.PersonalRegionTemplateId))
+        {
+            error = "ไม่พบเจ้าของเกาะหรือข้อมูลเกาะไม่ครบ";
+            return false;
+        }
+
+        if (expectedOwnerId != null &&
+            (string.IsNullOrWhiteSpace(expectedOwnerId) ||
+             !string.Equals(owner.EntityId, expectedOwnerId, StringComparison.Ordinal)))
+        {
+            error = "เจ้าของเกาะไม่ตรงกับปลายทาง";
+            return false;
+        }
+
+        if (!PersonalRegionAccessPolicy.CanEnter(owner, _context, _socialRegistry))
+        {
+            error = "เจ้าของเกาะยังไม่อนุญาตให้คุณเข้าชม";
+            return false;
+        }
+
+        return true;
+    }
+
     private void HandleVisitEstate(VisitEstate msg, uint seq)
     {
         if (msg.OwnerType != OwnerType.PersonalPlayer)
@@ -184,9 +224,9 @@ public partial class Player
             return;
         }
         string dest = msg.RegionId;
-        if (string.IsNullOrEmpty(dest) || !dest.StartsWith("personal_", StringComparison.OrdinalIgnoreCase))
+        if (!TryAuthorizePersonalRegion(dest, msg.OwnerId, out string admissionError))
         {
-            Send(new Abort { Text = "ไม่ทราบเกาะส่วนตัวปลายทาง" }, seq);
+            Send(new Abort { Text = admissionError }, seq);
             return;
         }
         float duration = 1f;
@@ -222,14 +262,13 @@ public partial class Player
         {
             return;
         }
-        if (msg.AdmissionCategories == null || msg.AdmissionCategories.Length == 0)
-        {
-            _context.PersonalRegionAdmission = new List<int>();
-        }
-        else
-        {
-            _context.PersonalRegionAdmission = msg.AdmissionCategories.Select(c => (int)c).ToList();
-        }
+        _context.PersonalRegionAdmission = msg.AdmissionCategories?
+            .Where(c => c == LicenseCategory.Friend ||
+                        c == LicenseCategory.Clan ||
+                        c == LicenseCategory.Other)
+            .Select(c => (int)c)
+            .Distinct()
+            .ToList() ?? new List<int>();
         if (!string.IsNullOrEmpty(_context.Path))
         {
             _context.Save();
