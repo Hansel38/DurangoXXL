@@ -146,20 +146,53 @@ public partial class Player
             }
             Movement latest = msg.Movements[^1];
             Location[] path = latest.Path;
-            // Path[0] is the movement's starting position. Skip it so a player can
-            // walk out after access is revoked, but authorize every subsequent
-            // waypoint before broadcasting the movement to other clients.
+
+            // If access was revoked while the player is already standing on a
+            // claimed estate, let them move within that same estate to reach its
+            // boundary. Once the path leaves it, normal Enter checks apply again.
+            WorldPosition origin = path[0].Position;
+            Point2 originTile = new Point2(
+                (int)Math.Floor(origin.x / 200f),
+                (int)Math.Floor(origin.y / 200f));
+            string startingEstateId = null;
+            bool mayExitStartingEstate = false;
+            Point2 originCell = World.CellFromTile(originTile);
+            if (_world.TryGetEstateIdAtCell(originCell, out string originEstateId))
+            {
+                startingEstateId = originEstateId;
+                mayExitStartingEstate = !CanAccessEstateRecord(
+                    _world.GetEstate(originEstateId), Shared.Estate.AccessRights.Enter);
+            }
+
+            // Path[0] is the movement's starting position. Do not authorize that
+            // point itself. All later waypoints must be allowed, except for points
+            // still inside the denied estate the player is currently leaving.
             int firstDestination = path.Length > 1 ? 1 : 0;
+            bool leftStartingEstate = false;
             for (int i = firstDestination; i < path.Length; i++)
             {
                 WorldPosition destination = path[i].Position;
                 Point2 destinationTile = new Point2(
                     (int)Math.Floor(destination.x / 200f),
                     (int)Math.Floor(destination.y / 200f));
+                Point2 cell = World.CellFromTile(destinationTile);
+                string destinationEstateId = _world.TryGetEstateIdAtCell(cell, out string foundEstateId)
+                    ? foundEstateId
+                    : null;
+
+                if (mayExitStartingEstate && !leftStartingEstate &&
+                    string.Equals(destinationEstateId, startingEstateId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (mayExitStartingEstate &&
+                    !string.Equals(destinationEstateId, startingEstateId, StringComparison.Ordinal))
+                {
+                    leftStartingEstate = true;
+                }
                 if (CanAccessEstateAtTile(destinationTile, Shared.Estate.AccessRights.Enter))
                     continue;
 
-                Point2 cell = World.CellFromTile(destinationTile);
                 Console.WriteLine($"[ที่ดิน] ปฏิเสธ {Short(EntityId)} ผ่าน cell " +
                                   $"[{cell.x},{cell.y}] (waypoint {i}) — ไม่มีสิทธิ์ Enter");
                 return;
