@@ -923,7 +923,7 @@ try
         "missing clan-role permission entries fail closed");
 
     EstateRecord legacyEstate = Newtonsoft.Json.JsonConvert.DeserializeObject<EstateRecord>(
-        "{\\"type\\":4,\\"owner_id\\":\\"admission-owner\\",\\"access_for_others\\":1}");
+        @"{""type"":4,""owner_id"":""admission-owner"",""access_for_others"":1}");
     Expect(legacyEstate.AccessForOthers == (int)EstateAccessRights.Enter &&
            legacyEstate.AccessForFriends == null && legacyEstate.AccessForClanMembers == null,
         "legacy .world estate records without friend/clan fields remain readable");
