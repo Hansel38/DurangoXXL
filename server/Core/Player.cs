@@ -147,10 +147,10 @@ public partial class Player
             Movement latest = msg.Movements[^1];
             Location[] path = latest.Path;
 
-            // If access was revoked while the player is already standing on a
-            // claimed estate, let them move within that same estate to reach its
-            // boundary. Once the path leaves it, normal Enter checks apply again.
-            WorldPosition origin = path[0].Position;
+            // Use the server's last accepted position as the real origin. Path[0]
+            // comes from the client and must not be trusted to establish where the
+            // player started.
+            WorldPosition origin = _context.AppearPlayer.Move.Movements[0].Path[0].Position;
             Point2 originTile = new Point2(
                 (int)Math.Floor(origin.x / 200f),
                 (int)Math.Floor(origin.y / 200f));
@@ -164,12 +164,12 @@ public partial class Player
                     _world.GetEstate(originEstateId), Shared.Estate.AccessRights.Enter);
             }
 
-            // Path[0] is the movement's starting position. Do not authorize that
-            // point itself. All later waypoints must be allowed, except for points
-            // still inside the denied estate the player is currently leaving.
-            int firstDestination = path.Length > 1 ? 1 : 0;
+            // Authorize every client-supplied waypoint. While a player is already
+            // inside an estate whose Enter permission was revoked, allow movement
+            // within that same estate until they leave it; after that, re-entry is
+            // checked normally.
             bool leftStartingEstate = false;
-            for (int i = firstDestination; i < path.Length; i++)
+            for (int i = 0; i < path.Length; i++)
             {
                 WorldPosition destination = path[i].Position;
                 Point2 destinationTile = new Point2(
