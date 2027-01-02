@@ -232,9 +232,13 @@ public partial class Player
         }
 
         string owner = _world.ArtifactManager.OwnerOf(msg.EntityId);
-        if (!string.IsNullOrEmpty(owner) && !string.Equals(owner, EntityId, StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(owner) && !string.Equals(owner, EntityId, StringComparison.Ordinal) &&
+            !MayAccessArtifactWithEstateRights(
+                msg.EntityId, "เก็บเกี่ยวแปลงเพาะปลูก",
+                Shared.Estate.AccessRights.UseFacility,
+                allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true))
         {
-            RejectCollect(seq, "ไม่ใช่แปลงของคุณ", msg);
+            RejectCollect(seq, "ไม่มีสิทธิ์ใช้แปลงเพาะปลูกนี้", msg);
             return true;
         }
 
