@@ -156,7 +156,7 @@ internal static class LauncherChecks
                     RedirectStandardError = true
                 };
                 if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
-                    start.ArgumentList.Add(typeof(LauncherChecks).Assembly.Location);
+                    start.ArgumentList.Add(Program.ResolveExecutablePath());
                 start.ArgumentList.Add("--client-lock-probe");
                 start.ArgumentList.Add(root);
                 start.ArgumentList.Add(crossProcessClient);
