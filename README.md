@@ -21,8 +21,8 @@ Eight mammoth-family types still need adult/baby run mapping resolved; one decor
 ## Install on Windows
 
 1. Download [**ProjectDoorango.exe**](https://github.com/Kappach1n0D3V/ProjectDoorango/releases/latest/download/ProjectDoorango.exe) from the [latest release](https://github.com/Kappach1n0D3V/ProjectDoorango/releases/latest).
-2. Put the EXE in any launcher folder outside the game-client folder. It does not need to be beside the client or in a writable application folder; Windows x64 is required and no separate .NET installation is needed.
-3. Run the launcher, use **Browse** to select any writable client folder, then click **Install game**. Without a selection, the launcher uses a `game` subfolder beside the EXE (or the checkout's `game` folder when run from the source tree). Allow space on the client drive for the download, temporary staging, and backups. The client alone is approximately 1 GiB installed.
+2. Put the EXE in any folder; it does not need to be beside the client or in a writable application folder. Windows x64 is required and no separate .NET installation is needed.
+3. Run the launcher and use **Browse** to select a writable client folder. The launcher can also run from inside an existing client folder, but installing or updating that client requires moving the EXE outside it first because updates replace the entire folder. Without a selection, the launcher uses a `game` subfolder beside the EXE (or the checkout's `game` folder when run from the source tree). Allow space on the client drive for the download, temporary staging, and backups. The client alone is approximately 1 GiB installed.
 4. Wait for download and file verification to finish. The button changes to **Play Durango**. Installation does not launch the game or start a server.
 
 You only need the launcher EXE to install and start a client. The server is deployed and started separately; the launcher does not download, build, start, or stop server processes.
