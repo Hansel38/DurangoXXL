@@ -415,6 +415,14 @@ public partial class Player
             return;
         }
 
+        if (!MayAccessArtifactWithEstateRights(
+                msg.EntityId, "ใช้รูวาร์ป",
+                Shared.Estate.AccessRights.UseFacility, allowUnclaimed: true))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้ใช้รูวาร์ปนี้" }, seq);
+            return;
+        }
+
         Send(default(OK), seq);
     }
 
