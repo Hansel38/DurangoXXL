@@ -106,13 +106,41 @@ internal static class LauncherChecks
             Directory.CreateDirectory(launcherInsideClient);
             string launcherExeInsideClient = Path.Combine(launcherInsideClient, "ProjectDoorango.exe");
             File.WriteAllText(launcherExeInsideClient, "test launcher");
-            await Reject(() =>
+            using (var portableLauncher = new LauncherService(
+                       root, _ => { }, launcherInsideClient, Path.Combine(root, "launcher-inside-client-state"),
+                       launcherExeInsideClient))
             {
-                using var unsafeLauncher = new LauncherService(
-                    root, _ => { }, launcherInsideClient, Path.Combine(root, "launcher-inside-client-state"),
-                    launcherExeInsideClient);
-                return Task.CompletedTask;
-            }, "launcher refuses a client folder that contains its own executable");
+                Check(Path.GetFullPath(portableLauncher.Game) == Path.GetFullPath(launcherInsideClient),
+                    "launcher can select a client folder that also contains the launcher EXE");
+                Check(!portableLauncher.GameInstalled,
+                    "a launcher inside a new client folder does not make it look like a game installation");
+                portableLauncher.SavePreferences(new Preferences("https://portable.example"));
+                Check(File.Exists(Path.Combine(launcherInsideClient, "offserver.txt")) &&
+                      portableLauncher.LoadPreferences().Gateway == "https://portable.example",
+                      "launcher inside client can save its own connection settings");
+
+                await Reject(
+                    () => portableLauncher.InstallClientAsync(
+                        null!, new Preferences("https://portable.example"), progress, CancellationToken.None),
+                    "whole-folder installation is blocked when the running launcher EXE is inside the client");
+            }
+
+            string installedClientWithLauncher = Path.Combine(root, "installed-client-with-launcher");
+            Directory.CreateDirectory(Path.Combine(installedClientWithLauncher, "DurangoV2_Data"));
+            File.WriteAllText(Path.Combine(installedClientWithLauncher, "DurangoV2.exe"), "game executable");
+            File.WriteAllText(Path.Combine(installedClientWithLauncher, "UnityPlayer.dll"), "unity player");
+            string installedLauncherExe = Path.Combine(installedClientWithLauncher, "ProjectDoorango.exe");
+            File.WriteAllText(installedLauncherExe, "test launcher");
+            using (var installedLauncher = new LauncherService(
+                       root, _ => { }, installedClientWithLauncher,
+                       Path.Combine(root, "installed-client-with-launcher-state"), installedLauncherExe))
+            {
+                Check(installedLauncher.GameInstalled,
+                    "launcher inside an existing client can open and use the installed game");
+                installedLauncher.SavePreferences(new Preferences("https://installed.example"));
+                Check(installedLauncher.LoadPreferences().Gateway == "https://installed.example",
+                    "launcher inside an existing client can update connection preferences");
+            }
 
             string crossProcessClient = Path.Combine(root, "cross-process-client");
             using (var lockOwner = new LauncherService(
