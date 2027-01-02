@@ -93,6 +93,42 @@ public static class EstateAccessPolicy
             : (granted & required) == required;
     }
 
+    /// <summary>
+    /// Requires every claimed estate touched by an artifact footprint to grant the
+    /// requested rights. Unclaimed footprint cells do not grant access to a claimed
+    /// estate, and missing estate/owner records fail closed.
+    /// </summary>
+    public static bool AllowsFootprint(
+        IEnumerable<(EstateRecord Estate, PlayerContext Owner)> footprintEstates,
+        string artifactOwnerId,
+        PlayerContext visitor,
+        SocialRegistry social,
+        EstateAccessRights required,
+        bool requireAny = false,
+        bool allowUnclaimed = false,
+        bool requireEstateOwnerOwnsArtifact = false)
+    {
+        bool hasClaimedEstate = false;
+        if (footprintEstates != null)
+        {
+            foreach ((EstateRecord estate, PlayerContext owner) in footprintEstates)
+            {
+                hasClaimedEstate = true;
+                if (estate == null) return false;
+                if (requireEstateOwnerOwnsArtifact &&
+                    !string.Equals(estate.OwnerId, artifactOwnerId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (!Allows(estate, owner, visitor, social, required, requireAny))
+                    return false;
+            }
+        }
+
+        return hasClaimedEstate || allowUnclaimed;
+    }
+
     public static int NormalizeRights(EstateAccessRights rights) =>
         (int)rights & AllRightsMask;
 
