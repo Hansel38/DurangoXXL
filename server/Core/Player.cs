@@ -39,6 +39,8 @@ public partial class Player
 
     private readonly Func<string, PlayerContext> _resolvePlayerContext;
 
+    private readonly Func<string, PlayerContext> _resolvePersonalRegionOwner;
+
     private readonly Action<string, Member> _notifyPlayerMember;
 
     private readonly PartyRegistry _partyRegistry;
@@ -82,7 +84,8 @@ public partial class Player
         ClanRegistry clanRegistry = null, Func<string, PlayerContext> resolvePlayerContext = null,
         Action<string, Member> notifyPlayerMember = null, PartyRegistry partyRegistry = null,
         Func<string, Player> resolveOnlinePlayer = null, SocialRegistry socialRegistry = null,
-        Action<IEnumerable<string>> notifySocialUpdates = null, ChatService chatService = null)
+        Action<IEnumerable<string>> notifySocialUpdates = null, ChatService chatService = null,
+        Func<string, PlayerContext> resolvePersonalRegionOwner = null)
     {
         EntityId = entityId;
         _connection = connection;
@@ -90,6 +93,7 @@ public partial class Player
         _context = context;
         _clanRegistry = clanRegistry;
         _resolvePlayerContext = resolvePlayerContext;
+        _resolvePersonalRegionOwner = resolvePersonalRegionOwner;
         _notifyPlayerMember = notifyPlayerMember;
         _partyRegistry = partyRegistry;
         _resolveOnlinePlayer = resolveOnlinePlayer;
@@ -2344,7 +2348,14 @@ public partial class Player
     {
         string target = regionId;
         bool knownCatalog = !string.IsNullOrEmpty(target) && RegionCatalog.TryGet(target, out _);
-        bool knownPersonal = !string.IsNullOrEmpty(target) && (string.Equals(target, _context.PersonalRegionId, StringComparison.OrdinalIgnoreCase) || target.StartsWith("personal_", StringComparison.OrdinalIgnoreCase));
+        bool knownPersonal = !string.IsNullOrEmpty(target) &&
+                             target.StartsWith("personal_", StringComparison.OrdinalIgnoreCase);
+        if (knownPersonal && !TryAuthorizePersonalRegion(target, expectedOwnerId: null, out string admissionError))
+        {
+            Console.WriteLine($"[sail] ปฏิเสธการเข้าเกาะส่วนตัว '{target}': {admissionError}");
+            Send(new Abort { Text = admissionError }, seq);
+            return;
+        }
         if (!string.IsNullOrEmpty(target) && !knownCatalog && !knownPersonal)
         {
             Console.WriteLine($"[sail] ปฏิเสธ: ไม่รู้จักเกาะ '{target}'");
