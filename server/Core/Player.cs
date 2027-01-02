@@ -1746,19 +1746,39 @@ public partial class Player
         if (string.Equals(artifactOwnerId, EntityId, StringComparison.Ordinal))
             return true;
 
-        Point2 cell = World.CellFromTile(artifact.Tile);
-        if (!_world.TryGetEstateIdAtCell(cell, out string estateId))
-            return allowUnclaimed;
+        // A building can straddle several 4x4 estate cells, including cells claimed
+        // by different owners. Every claimed estate touched by its footprint must
+        // authorize the operation; checking only the anchor tile leaves the rest
+        // of the building's footprint outside the permission boundary.
+        Point2 size = new Point2(Math.Max(1, artifact.Size.x), Math.Max(1, artifact.Size.y));
+        Point2 first = World.CellFromTile(artifact.Tile);
+        Point2 last = World.CellFromTile(new Point2(
+            artifact.Tile.x + size.x - 1,
+            artifact.Tile.y + size.y - 1));
+        var checkedEstates = new HashSet<string>(StringComparer.Ordinal);
+        var footprintEstates = new List<(EstateRecord Estate, PlayerContext Owner)>();
 
-        EstateRecord estate = _world.GetEstate(estateId);
-        if (estate == null) return false;
-        if (requireEstateOwnerOwnsArtifact &&
-            !string.Equals(estate.OwnerId, artifactOwnerId, StringComparison.Ordinal))
+        for (int cellX = first.x; cellX <= last.x; cellX++)
         {
-            return false;
+            for (int cellY = first.y; cellY <= last.y; cellY++)
+            {
+                if (!_world.TryGetEstateIdAtCell(new Point2(cellX, cellY), out string estateId) ||
+                    !checkedEstates.Add(estateId))
+                {
+                    continue;
+                }
+
+                EstateRecord estate = _world.GetEstate(estateId);
+                PlayerContext owner = estate == null
+                    ? null
+                    : _resolvePlayerContext?.Invoke(estate.OwnerId);
+                footprintEstates.Add((estate, owner));
+            }
         }
 
-        return CanAccessEstateRecord(estate, required, requireAny);
+        return EstateAccessPolicy.AllowsFootprint(
+            footprintEstates, artifactOwnerId, _context, _socialRegistry, required,
+            requireAny, allowUnclaimed, requireEstateOwnerOwnsArtifact);
     }
 
     /// <summary>ผู้เล่นคนนี้เป็นผู้ดูแลไหม — รายชื่อจาก --admins หรือ DURANGO_ADMINS</summary>

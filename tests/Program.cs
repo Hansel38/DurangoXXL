@@ -897,6 +897,41 @@ try
     Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Take) &&
            !EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Give),
         "estate clan-role rights take precedence over the friend rule");
+
+    var footprintEstateDenied = new EstateRecord
+    {
+        OwnerId = islandOwner.EntityId,
+        AccessForOthers = 0
+    };
+    var footprintEstateAllowed = new EstateRecord
+    {
+        OwnerId = islandOwner.EntityId,
+        AccessForOthers = (int)EstateAccessRights.Enter
+    };
+    Expect(!EstateAccessPolicy.AllowsFootprint(
+               new[] { (estateAccess, islandOwner), (footprintEstateDenied, islandOwner) },
+               islandOwner.EntityId, otherVisitor, admissionSocial, EstateAccessRights.Enter,
+               allowUnclaimed: false),
+        "artifact footprint is denied when any claimed estate cell denies the requested right");
+    Expect(EstateAccessPolicy.AllowsFootprint(
+               new[] { (estateAccess, islandOwner), (footprintEstateAllowed, islandOwner) },
+               islandOwner.EntityId, otherVisitor, admissionSocial, EstateAccessRights.Enter,
+               allowUnclaimed: false),
+        "artifact footprint is allowed when every claimed estate grants the requested right");
+    Expect(!EstateAccessPolicy.AllowsFootprint(
+               new[] { (estateAccess, islandOwner) },
+               friendVisitor.EntityId, otherVisitor, admissionSocial, EstateAccessRights.Enter,
+               allowUnclaimed: false, requireEstateOwnerOwnsArtifact: true),
+        "estate owner-only artifact operations reject a building owned by another player");
+    Expect(!EstateAccessPolicy.AllowsFootprint(
+               Array.Empty<(EstateRecord Estate, PlayerContext Owner)>(),
+               islandOwner.EntityId, otherVisitor, admissionSocial, EstateAccessRights.Enter,
+               allowUnclaimed: false) &&
+           EstateAccessPolicy.AllowsFootprint(
+               Array.Empty<(EstateRecord Estate, PlayerContext Owner)>(),
+               islandOwner.EntityId, otherVisitor, admissionSocial, EstateAccessRights.Enter,
+               allowUnclaimed: true),
+        "unclaimed artifact footprints follow the explicit allowUnclaimed policy");
     Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, EstateAccessRights.Enter) &&
            EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, EstateAccessRights.Occupy) &&
            !EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, EstateAccessRights.Take),
