@@ -277,6 +277,12 @@ public partial class Player
             Send(new Abort { Text = "ตอนนี้วาร์ปไม่ได้" }, seq);
             return;
         }
+        if (!CanAccessEstateAtTile(tile, Shared.Estate.AccessRights.Enter))
+        {
+            Send(new Abort { Text = "เจ้าของที่ดินไม่อนุญาตให้เข้าไปยังจุดหมายนี้" }, seq);
+            return;
+        }
+
         // เพดานจำนวนคิววาร์ปที่ค้างพร้อมกัน — **ค่าของเรา** กันยิงรัวจนจอง timer ไม่จำกัด
         lock (_warpTimers)
         {
@@ -326,6 +332,13 @@ public partial class Player
     /// </summary>
     private void FinishWarp(Point2 tile)
     {
+        // Re-check at completion too, so a permission revocation during the timer takes effect.
+        if (!CanAccessEstateAtTile(tile, Shared.Estate.AccessRights.Enter))
+        {
+            Console.WriteLine($"[วาร์ป] ปฏิเสธ {Short(EntityId)}: สิทธิ์เข้าเขตถูกเพิกถอนระหว่างวาร์ป");
+            return;
+        }
+
         Movement[] movements = _context.AppearPlayer.Move.Movements;
         if (movements != null && movements.Length > 0 &&
             movements[0].Path != null && movements[0].Path.Length > 0)
