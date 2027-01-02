@@ -934,10 +934,10 @@ try
 
     var conversionWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
     EstateLicense restoredLicense = conversionWorld.ToLicense("estate-access-test", restoredEstate);
-    Expect(restoredLicense.EstateAccessRights.HasValue &&
-           restoredLicense.EstateAccessRights.Value.ForOthers == EstateAccessRights.Enter &&
-           restoredLicense.EstateAccessRights.Value.ForFriends[Shared.Player.FriendType.JustFriend] == EstateAccessRights.Give &&
-           restoredLicense.EstateAccessRights.Value.ForClanMembers[17] == EstateAccessRights.Take,
+    Expect(restoredLicense.AccessRights.HasValue &&
+           restoredLicense.AccessRights.Value.ForOthers == EstateAccessRights.Enter &&
+           restoredLicense.AccessRights.Value.ForFriends[Shared.Player.FriendType.JustFriend] == EstateAccessRights.Give &&
+           restoredLicense.AccessRights.Value.ForClanMembers[17] == EstateAccessRights.Take,
         "estate license conversion sends all three permission groups back to the client");
 
     var normalizedFriends = EstateAccessPolicy.NormalizeFriendRights(
