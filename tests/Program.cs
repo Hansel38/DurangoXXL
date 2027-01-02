@@ -8,6 +8,7 @@ using Durango.Online;
 using Messages;
 using Newtonsoft.Json.Linq;
 using Shared.Estate;
+using EstateAccessRights = Shared.Estate.AccessRights;
 
 const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 static void Set(object target, string field, object value) =>
@@ -873,83 +874,83 @@ try
     {
         Type = (int)OwnerType.PersonalPlayer,
         OwnerId = islandOwner.EntityId,
-        AccessForOthers = (int)(AccessRights.Enter | AccessRights.Occupy),
+        AccessForOthers = (int)(EstateAccessRights.Enter | EstateAccessRights.Occupy),
         AccessForFriends = new Dictionary<int, int>
         {
-            [(int)Shared.Player.FriendType.JustFriend] = (int)AccessRights.Give,
-            [(int)Shared.Player.FriendType.BestFriend] = (int)AccessRights.Take
+            [(int)Shared.Player.FriendType.JustFriend] = (int)EstateAccessRights.Give,
+            [(int)Shared.Player.FriendType.BestFriend] = (int)EstateAccessRights.Take
         },
         AccessForClanMembers = new Dictionary<int, int>
         {
-            [17] = (int)AccessRights.Take
+            [17] = (int)EstateAccessRights.Take
         }
     };
 
-    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, AccessRights.Give) &&
-           !EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, AccessRights.Take),
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Give) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Take),
         "estate friend rights are resolved by the owner's friendship level");
-    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, AccessRights.Take) &&
-           !EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, AccessRights.Give),
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Take) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Give),
         "estate clan-role rights take precedence over the friend rule");
-    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, AccessRights.Enter) &&
-           EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, AccessRights.Occupy) &&
-           !EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, AccessRights.Take),
+    Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, EstateAccessRights.Enter) &&
+           EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, EstateAccessRights.Occupy) &&
+           !EstateAccessPolicy.Allows(estateAccess, islandOwner, otherVisitor, admissionSocial, EstateAccessRights.Take),
         "estate ForOthers rights grant only the configured permission flags");
     Expect(EstateAccessPolicy.Allows(estateAccess, islandOwner, islandOwner, admissionSocial,
-               AccessRights.Enter | AccessRights.UseFacility | AccessRights.Give |
-               AccessRights.Take | AccessRights.Occupy | AccessRights.Destruct),
+               EstateAccessRights.Enter | EstateAccessRights.UseFacility | EstateAccessRights.Give |
+               EstateAccessRights.Take | EstateAccessRights.Occupy | EstateAccessRights.Destruct),
         "estate owner retains all rights regardless of visitor permission settings");
 
     var missingFriendRule = new EstateRecord
     {
         OwnerId = islandOwner.EntityId,
-        AccessForOthers = (int)AccessRights.Take,
+        AccessForOthers = (int)EstateAccessRights.Take,
         AccessForFriends = new Dictionary<int, int>()
     };
-    Expect(!EstateAccessPolicy.Allows(missingFriendRule, islandOwner, friendVisitor, admissionSocial, AccessRights.Take),
+    Expect(!EstateAccessPolicy.Allows(missingFriendRule, islandOwner, friendVisitor, admissionSocial, EstateAccessRights.Take),
         "missing friend permission entries fail closed instead of falling back to ForOthers");
     var missingClanRole = new EstateRecord
     {
         OwnerId = islandOwner.EntityId,
-        AccessForClanMembers = new Dictionary<int, int> { [16] = (int)AccessRights.Take }
+        AccessForClanMembers = new Dictionary<int, int> { [16] = (int)EstateAccessRights.Take }
     };
-    Expect(!EstateAccessPolicy.Allows(missingClanRole, islandOwner, clanVisitor, admissionSocial, AccessRights.Take),
+    Expect(!EstateAccessPolicy.Allows(missingClanRole, islandOwner, clanVisitor, admissionSocial, EstateAccessRights.Take),
         "missing clan-role permission entries fail closed");
 
     var persistedEstate = new EstateRecord
     {
         Type = (int)OwnerType.PersonalPlayer,
         OwnerId = islandOwner.EntityId,
-        AccessForOthers = (int)AccessRights.Enter,
-        AccessForFriends = new Dictionary<int, int> { [(int)Shared.Player.FriendType.JustFriend] = (int)AccessRights.Give },
-        AccessForClanMembers = new Dictionary<int, int> { [17] = (int)AccessRights.Take }
+        AccessForOthers = (int)EstateAccessRights.Enter,
+        AccessForFriends = new Dictionary<int, int> { [(int)Shared.Player.FriendType.JustFriend] = (int)EstateAccessRights.Give },
+        AccessForClanMembers = new Dictionary<int, int> { [17] = (int)EstateAccessRights.Take }
     };
     string estateJson = Newtonsoft.Json.JsonConvert.SerializeObject(persistedEstate);
     EstateRecord restoredEstate = Newtonsoft.Json.JsonConvert.DeserializeObject<EstateRecord>(estateJson);
-    Expect(restoredEstate.AccessForOthers == (int)AccessRights.Enter &&
-           restoredEstate.AccessForFriends[(int)Shared.Player.FriendType.JustFriend] == (int)AccessRights.Give &&
-           restoredEstate.AccessForClanMembers[17] == (int)AccessRights.Take,
+    Expect(restoredEstate.AccessForOthers == (int)EstateAccessRights.Enter &&
+           restoredEstate.AccessForFriends[(int)Shared.Player.FriendType.JustFriend] == (int)EstateAccessRights.Give &&
+           restoredEstate.AccessForClanMembers[17] == (int)EstateAccessRights.Take,
         "estate access groups survive a .world-compatible JSON round trip");
 
     var conversionWorld = (World)RuntimeHelpers.GetUninitializedObject(typeof(World));
     EstateLicense restoredLicense = conversionWorld.ToLicense("estate-access-test", restoredEstate);
-    Expect(restoredLicense.AccessRights.HasValue &&
-           restoredLicense.AccessRights.Value.ForOthers == AccessRights.Enter &&
-           restoredLicense.AccessRights.Value.ForFriends[Shared.Player.FriendType.JustFriend] == AccessRights.Give &&
-           restoredLicense.AccessRights.Value.ForClanMembers[17] == AccessRights.Take,
+    Expect(restoredLicense.EstateAccessRights.HasValue &&
+           restoredLicense.EstateAccessRights.Value.ForOthers == EstateAccessRights.Enter &&
+           restoredLicense.EstateAccessRights.Value.ForFriends[Shared.Player.FriendType.JustFriend] == EstateAccessRights.Give &&
+           restoredLicense.EstateAccessRights.Value.ForClanMembers[17] == EstateAccessRights.Take,
         "estate license conversion sends all three permission groups back to the client");
 
     var normalizedFriends = EstateAccessPolicy.NormalizeFriendRights(
-        new Dictionary<Shared.Player.FriendType, AccessRights>
+        new Dictionary<Shared.Player.FriendType, EstateAccessRights>
         {
-            [Shared.Player.FriendType.Invalid] = (AccessRights)0x3F,
-            [Shared.Player.FriendType.JustFriend] = (AccessRights)0x7F
+            [Shared.Player.FriendType.Invalid] = (EstateAccessRights)0x3F,
+            [Shared.Player.FriendType.JustFriend] = (EstateAccessRights)0x7F
         });
     var normalizedClan = EstateAccessPolicy.NormalizeClanRights(
-        new Dictionary<int, AccessRights>
+        new Dictionary<int, EstateAccessRights>
         {
-            [-1] = AccessRights.Destruct,
-            [17] = (AccessRights)0x7F
+            [-1] = EstateAccessRights.Destruct,
+            [17] = (EstateAccessRights)0x7F
         });
     Expect(normalizedFriends.Count == 1 &&
            normalizedFriends[(int)Shared.Player.FriendType.JustFriend] == 0x3F &&
